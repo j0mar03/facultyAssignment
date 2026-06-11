@@ -144,6 +144,10 @@ const Assignments: React.FC = () => {
   const [validationResult, setValidationResult] = useState<any>(null);
   const [selectedFaculty, setSelectedFaculty] = useState<Faculty | null>(null);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
+  const [filters, setFilters] = useState({
+    semester: 'First',
+    academicYear: '2025-2026',
+  });
   
   const { control, handleSubmit, reset, watch, formState: { errors } } = useForm<AssignmentFormData>();
   
@@ -185,7 +189,7 @@ const Assignments: React.FC = () => {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [filters]);
 
   useEffect(() => {
     if (watchedFacultyId) {
@@ -223,9 +227,9 @@ const Assignments: React.FC = () => {
     try {
       setLoading(true);
       const [assignmentsData, facultyData, coursesData] = await Promise.all([
-        getAssignments(),
+        getAssignments(filters),
         getFaculty(),
-        getCourses(),
+        getCourses(filters),
       ]);
       setAssignments(assignmentsData);
       setFaculty(facultyData);
@@ -443,6 +447,38 @@ const Assignments: React.FC = () => {
           {error}
         </Alert>
       )}
+
+      {/* Filters */}
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+            <FormControl size="small" sx={{ minWidth: 150 }}>
+              <InputLabel>Semester</InputLabel>
+              <Select
+                value={filters.semester}
+                label="Semester"
+                onChange={(e) => setFilters({ ...filters, semester: e.target.value })}
+              >
+                <MenuItem value="First">First Semester</MenuItem>
+                <MenuItem value="Second">Second Semester</MenuItem>
+              </Select>
+            </FormControl>
+
+            <FormControl size="small" sx={{ minWidth: 150 }}>
+              <InputLabel>Academic Year</InputLabel>
+              <Select
+                value={filters.academicYear}
+                label="Academic Year"
+                onChange={(e) => setFilters({ ...filters, academicYear: e.target.value })}
+              >
+                <MenuItem value="2024-2025">2024-2025</MenuItem>
+                <MenuItem value="2025-2026">2025-2026</MenuItem>
+                <MenuItem value="2026-2027">2026-2027</MenuItem>
+              </Select>
+            </FormControl>
+          </Box>
+        </CardContent>
+      </Card>
 
       {/* Assignment Statistics Cards */}
       <Grid container spacing={3} sx={{ mb: 3 }}>
@@ -1306,6 +1342,7 @@ const Assignments: React.FC = () => {
                     >
                       <MenuItem value="2024-2025">2024-2025</MenuItem>
                       <MenuItem value="2025-2026">2025-2026</MenuItem>
+                      <MenuItem value="2026-2027">2026-2027</MenuItem>
                     </TextField>
                   )}
                 />

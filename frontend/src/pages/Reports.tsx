@@ -112,14 +112,14 @@ const Reports: React.FC = () => {
   const [complianceReport, setComplianceReport] = useState<ComplianceReport | null>(null);
   const [sectionReportData, setSectionReportData] = useState<SectionReportData[]>([]);
   const [sectionFilters, setSectionFilters] = useState({
-    semester: 'Second',
+    semester: 'First',
     academicYear: '2025-2026',
     sectionCode: '',
   });
   const [availableSectionCodes, setAvailableSectionCodes] = useState<string[]>([]);
   const [facultyLoadingSummary, setFacultyLoadingSummary] = useState<FacultyLoadingSummary[]>([]);
   const [facultyLoadingFilters, setFacultyLoadingFilters] = useState({
-    semester: 'Second',
+    semester: 'First',
     academicYear: '2025-2026',
     facultyId: 'all',
   });
@@ -469,7 +469,7 @@ const Reports: React.FC = () => {
 
       {/* Filters */}
       <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 3 }}>
-        <FormControl size="small" sx={{ minWidth: 160 }}>
+        <FormControl size="small" sx={{ minWidth: 150 }}>
           <InputLabel>Semester</InputLabel>
           <Select
             value={sectionFilters.semester}
@@ -478,6 +478,19 @@ const Reports: React.FC = () => {
           >
             <MenuItem value="First">First Semester</MenuItem>
             <MenuItem value="Second">Second Semester</MenuItem>
+          </Select>
+        </FormControl>
+
+        <FormControl size="small" sx={{ minWidth: 150 }}>
+          <InputLabel>Academic Year</InputLabel>
+          <Select
+            value={sectionFilters.academicYear}
+            label="Academic Year"
+            onChange={(e) => setSectionFilters({ ...sectionFilters, academicYear: e.target.value })}
+          >
+            <MenuItem value="2024-2025">2024-2025</MenuItem>
+            <MenuItem value="2025-2026">2025-2026</MenuItem>
+            <MenuItem value="2026-2027">2026-2027</MenuItem>
           </Select>
         </FormControl>
 
@@ -796,6 +809,21 @@ const Reports: React.FC = () => {
           >
             <MenuItem value="First">First Semester</MenuItem>
             <MenuItem value="Second">Second Semester</MenuItem>
+          </Select>
+        </FormControl>
+
+        <FormControl size="small" sx={{ minWidth: 160 }}>
+          <InputLabel>Academic Year</InputLabel>
+          <Select
+            value={facultyLoadingFilters.academicYear}
+            label="Academic Year"
+            onChange={(e) =>
+              setFacultyLoadingFilters({ ...facultyLoadingFilters, academicYear: e.target.value })
+            }
+          >
+            <MenuItem value="2024-2025">2024-2025</MenuItem>
+            <MenuItem value="2025-2026">2025-2026</MenuItem>
+            <MenuItem value="2026-2027">2026-2027</MenuItem>
           </Select>
         </FormControl>
 

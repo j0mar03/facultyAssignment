@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -32,15 +32,15 @@ import {
 import {
   Add as AddIcon,
   Edit as EditIcon,
-  Delete as DeleteIcon,
   Book as BookIcon,
   Schedule as ScheduleIcon,
   Group as GroupIcon,
   Search as SearchIcon,
   NightlightRound as NightIcon,
 } from '@mui/icons-material';
-import { useForm, Controller } from 'react-hook-form';
-import { getCourses, createCourse } from '../services/api';
+import { useForm, Controller, useWatch } from 'react-hook-form';
+import { useAppSelector } from '../hooks/redux';
+import { courseService, type DiplomaProgramCatalogItem } from '../services/courseService';
 
 interface Course {
   id: string;
@@ -69,6 +69,7 @@ interface CourseFormData {
   academicYear: string;
   requiresNightSection: boolean;
   maxStudents: number;
+  enrolledStudents: number;
 }
 
 const Courses: React.FC = () => {
@@ -80,40 +81,101 @@ const Courses: React.FC = () => {
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTab, setSelectedTab] = useState(0);
+  const [selectedProgram, setSelectedProgram] = useState('All');
   const [filterDepartment, setFilterDepartment] = useState('All');
+  const [programCatalog, setProgramCatalog] = useState<DiplomaProgramCatalogItem[]>([]);
+  const currentUser = useAppSelector((state) => state.auth.user);
   
-  const { control, handleSubmit, reset, formState: { errors } } = useForm<CourseFormData>();
-
-  const departments = [
-    'All',
-    'Computer Science',
-    'Information Technology',
-    'Information Systems',
-    'Computer Engineering',
-  ];
-
-  const programs = [
-    'Bachelor of Science in Computer Science',
-    'Bachelor of Science in Information Technology',
-    'Bachelor of Science in Information Systems',
-    'Bachelor of Science in Computer Engineering',
-  ];
+  const { control, handleSubmit, reset, setValue, getValues, formState: { errors } } = useForm<CourseFormData>();
+  const watchedProgram = useWatch({ control, name: 'program' });
 
   const semesters = ['First', 'Second', 'Summer'];
-  const academicYears = ['2024-2025', '2025-2026'];
+  const academicYears = ['2024-2025', '2025-2026', '2026-2027'];
 
   useEffect(() => {
+    fetchCatalog();
     fetchCourses();
   }, []);
 
   useEffect(() => {
     filterCourses();
-  }, [courses, searchTerm, filterDepartment, selectedTab]);
+  }, [courses, searchTerm, selectedProgram, filterDepartment, selectedTab]);
+
+  useEffect(() => {
+    if (!watchedProgram) {
+      return;
+    }
+
+    const availableDepartments = getDepartmentsForProgram(watchedProgram);
+    const currentDepartment = getValues('department');
+
+    if (availableDepartments.length > 0 && !availableDepartments.includes(currentDepartment)) {
+      setValue('department', availableDepartments[0], { shouldValidate: true });
+    }
+  }, [watchedProgram, getValues, setValue]);
+
+  const getUniqueDepartments = (catalog: DiplomaProgramCatalogItem[]) =>
+    Array.from(new Set(catalog.map(item => item.department)));
+
+  const normalizeProgramName = (value?: string | null) =>
+    (value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\btechnology\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const scopedProgramCatalog = useMemo(() => {
+    const managedPrograms = currentUser?.managedPrograms || [];
+    const managedDepartments = currentUser?.managedDepartments || [];
+
+    if (
+      currentUser?.role !== 'Chair' ||
+      (managedPrograms.length === 0 && managedDepartments.length === 0)
+    ) {
+      return programCatalog;
+    }
+
+    const normalizedManagedPrograms = managedPrograms.map(normalizeProgramName);
+    return programCatalog.filter((item) => {
+      const normalizedProgram = normalizeProgramName(item.program);
+      return (
+        normalizedManagedPrograms.includes(normalizedProgram) ||
+        managedDepartments.includes(item.department)
+      );
+    });
+  }, [currentUser, programCatalog]);
+
+  const getDepartmentsForProgram = (program: string) => {
+    const catalog = scopedProgramCatalog;
+    if (!program || program === 'All') {
+      return getUniqueDepartments(catalog);
+    }
+
+    return catalog
+      .filter(item => item.program === program)
+      .map(item => item.department);
+  };
+
+  const getProgramOptions = () =>
+    scopedProgramCatalog.length > 0
+      ? Array.from(new Set(scopedProgramCatalog.map(item => item.program)))
+      : [];
+
+  const fetchCatalog = async () => {
+    try {
+      const data = await courseService.getDiplomaProgramCatalog();
+      setProgramCatalog(data.catalog);
+    } catch (err) {
+      console.error('Failed to fetch diploma program catalog:', err);
+      setProgramCatalog([]);
+    }
+  };
 
   const fetchCourses = async () => {
     try {
       setLoading(true);
-      const data = await getCourses();
+      const data = await courseService.getAllCourses();
       setCourses(data);
       setError('');
     } catch (err: any) {
@@ -134,6 +196,10 @@ const Courses: React.FC = () => {
           course.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
           course.program.toLowerCase().includes(searchTerm.toLowerCase())
       );
+    }
+
+    if (selectedProgram !== 'All') {
+      filtered = filtered.filter((course) => course.program === selectedProgram);
     }
 
     // Filter by department
@@ -157,6 +223,9 @@ const Courses: React.FC = () => {
   };
 
   const handleOpenDialog = (course?: Course) => {
+    const defaultProgram = getProgramOptions()[0] || 'Diploma in Computer Engineering Technology';
+    const defaultDepartment = getDepartmentsForProgram(defaultProgram)[0] || 'Department Of Computer And Electronics Engineering Technology';
+
     if (course) {
       setEditingCourse(course);
       reset({
@@ -170,6 +239,7 @@ const Courses: React.FC = () => {
         academicYear: course.academicYear,
         requiresNightSection: course.requiresNightSection,
         maxStudents: course.maxStudents,
+        enrolledStudents: course.enrolledStudents,
       });
     } else {
       setEditingCourse(null);
@@ -178,12 +248,13 @@ const Courses: React.FC = () => {
         name: '',
         credits: 3,
         contactHours: 3,
-        program: programs[0],
-        department: 'Computer Science',
+        program: defaultProgram,
+        department: defaultDepartment,
         semester: 'First',
         academicYear: '2024-2025',
         requiresNightSection: false,
         maxStudents: 40,
+        enrolledStudents: 0,
       });
     }
     setDialogOpen(true);
@@ -198,10 +269,9 @@ const Courses: React.FC = () => {
   const onSubmit = async (data: CourseFormData) => {
     try {
       if (editingCourse) {
-        // Update course API call would go here
-        console.log('Update course:', data);
+        await courseService.updateCourse(editingCourse.id, data);
       } else {
-        await createCourse(data);
+        await courseService.createCourse(data);
       }
       await fetchCourses();
       handleCloseDialog();
@@ -325,7 +395,7 @@ const Courses: React.FC = () => {
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} md={4}>
+            <Grid item xs={12} md={3}>
               <TextField
                 fullWidth
                 placeholder="Search courses..."
@@ -340,7 +410,26 @@ const Courses: React.FC = () => {
                 }}
               />
             </Grid>
-            <Grid item xs={12} md={4}>
+            <Grid item xs={12} md={3}>
+              <TextField
+                fullWidth
+                select
+                label="Diploma Program"
+                value={selectedProgram}
+                onChange={(e) => {
+                  setSelectedProgram(e.target.value);
+                  setFilterDepartment('All');
+                }}
+              >
+                <MenuItem value="All">All Diploma Programs</MenuItem>
+                {getProgramOptions().map((program) => (
+                  <MenuItem key={program} value={program}>
+                    {program}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} md={3}>
               <TextField
                 fullWidth
                 select
@@ -348,17 +437,19 @@ const Courses: React.FC = () => {
                 value={filterDepartment}
                 onChange={(e) => setFilterDepartment(e.target.value)}
               >
-                {departments.map((dept) => (
+                <MenuItem value="All">All Departments</MenuItem>
+                {getDepartmentsForProgram(selectedProgram).map((dept) => (
                   <MenuItem key={dept} value={dept}>
                     {dept}
                   </MenuItem>
                 ))}
               </TextField>
             </Grid>
+            <Grid item xs={12} md={3} />
           </Grid>
           
           <Box sx={{ mt: 2 }}>
-            <Tabs value={selectedTab} onChange={(e, newValue) => setSelectedTab(newValue)}>
+            <Tabs value={selectedTab} onChange={(_, newValue) => setSelectedTab(newValue)}>
               <Tab label="All Courses" />
               <Tab label="Night Classes" />
               <Tab label="High Enrollment" />
@@ -407,7 +498,7 @@ const Courses: React.FC = () => {
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2">
-                      {course.program.replace('Bachelor of Science in ', 'BS ')}
+                      {course.program}
                     </Typography>
                   </TableCell>
                   <TableCell>{course.credits}</TableCell>
@@ -531,12 +622,12 @@ const Courses: React.FC = () => {
                       {...field}
                       fullWidth
                       select
-                      label="Program"
+                      label="Diploma Program"
                       error={!!errors.program}
                       helperText={errors.program?.message}
                       margin="normal"
                     >
-                      {programs.map((program) => (
+                      {getProgramOptions().map((program) => (
                         <MenuItem key={program} value={program}>
                           {program}
                         </MenuItem>
@@ -561,7 +652,7 @@ const Courses: React.FC = () => {
                       helperText={errors.department?.message}
                       margin="normal"
                     >
-                      {departments.filter(d => d !== 'All').map((dept) => (
+                      {getDepartmentsForProgram(watchedProgram || getProgramOptions()[0] || '').map((dept) => (
                         <MenuItem key={dept} value={dept}>
                           {dept}
                         </MenuItem>

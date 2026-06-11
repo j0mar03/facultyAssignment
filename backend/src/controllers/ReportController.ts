@@ -3,14 +3,36 @@ import { AppDataSource } from '../config/database';
 import { Faculty } from '../entities/Faculty';
 import { Course } from '../entities/Course';
 import { Assignment } from '../entities/Assignment';
+import { AuthRequest } from '../middleware/auth';
+import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class ReportController {
   private facultyRepo = AppDataSource.getRepository(Faculty);
   private courseRepo = AppDataSource.getRepository(Course);
   private assignmentRepo = AppDataSource.getRepository(Assignment);
 
+  private filterFacultyByScope(user: AuthRequest['user'], faculty: Faculty[]) {
+    return isScopedChair(user) ? faculty.filter(member => canAccessDepartment(user, member.department)) : faculty;
+  }
+
+  private filterCoursesByScope(user: AuthRequest['user'], courses: Course[]) {
+    return isScopedChair(user)
+      ? courses.filter(course => canAccessDepartment(user, course.department) || canAccessProgram(user, course.program))
+      : courses;
+  }
+
+  private filterAssignmentsByScope(user: AuthRequest['user'], assignments: Assignment[]) {
+    return isScopedChair(user)
+      ? assignments.filter(assignment =>
+          canAccessDepartment(user, assignment.course?.department) ||
+          canAccessProgram(user, assignment.course?.program)
+        )
+      : assignments;
+  }
+
   getDashboardData = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.find({
         relations: ['assignments'],
       });
@@ -20,16 +42,19 @@ export class ReportController {
       const assignments = await this.assignmentRepo.find({
         relations: ['course'],
       });
+      const scopedFaculty = this.filterFacultyByScope(currentUser, faculty);
+      const scopedCourses = this.filterCoursesByScope(currentUser, courses);
+      const scopedAssignments = this.filterAssignmentsByScope(currentUser, assignments);
 
       // Calculate statistics
-      const totalFaculty = faculty.filter(f => f.isActive).length;
-      const totalCourses = courses.filter(c => c.isActive).length;
-      const totalAssignments = assignments.length;
-      const pendingAssignments = assignments.filter(a => a.status === 'Proposed').length;
+      const totalFaculty = scopedFaculty.filter(f => f.isActive).length;
+      const totalCourses = scopedCourses.filter(c => c.isActive).length;
+      const totalAssignments = scopedAssignments.length;
+      const pendingAssignments = scopedAssignments.filter(a => a.status === 'Proposed').length;
       
       // Calculate compliance issues
       let complianceIssues = 0;
-      faculty.forEach(f => {
+      scopedFaculty.forEach(f => {
         if (f.consecutiveLowRatings >= 2) complianceIssues++;
         if (f.currentRegularLoad + f.currentExtraLoad > this.getMaxLoadForFaculty(f)) {
           complianceIssues++;
@@ -37,8 +62,8 @@ export class ReportController {
       });
       
       // Calculate night class coverage
-      const nightCourses = courses.filter(c => c.requiresNightSection);
-      const coveredNightCourses = assignments.filter(a => 
+      const nightCourses = scopedCourses.filter(c => c.requiresNightSection);
+      const coveredNightCourses = scopedAssignments.filter(a => 
         a.course && a.course.requiresNightSection && this.isNightTimeSlot(a.timeSlot)
       );
       const nightClassCoverage = nightCourses.length > 0 ? 
@@ -55,8 +80,8 @@ export class ReportController {
       if (nightClassCoverage < 80) {
         alerts.push(`Night class coverage is only ${nightClassCoverage}%`);
       }
-      if (faculty.filter(f => f.consecutiveLowRatings >= 2).length > 0) {
-        alerts.push(`${faculty.filter(f => f.consecutiveLowRatings >= 2).length} faculty restricted from extra load`);
+      if (scopedFaculty.filter(f => f.consecutiveLowRatings >= 2).length > 0) {
+        alerts.push(`${scopedFaculty.filter(f => f.consecutiveLowRatings >= 2).length} faculty restricted from extra load`);
       }
 
       const stats = {
@@ -93,11 +118,12 @@ export class ReportController {
 
   getLoadDistribution = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.find({
         relations: ['assignments', 'assignments.course'],
       });
       
-      const distribution = faculty.map(f => ({
+      const distribution = this.filterFacultyByScope(currentUser, faculty).map(f => ({
         facultyId: f.id,
         name: f.fullName,
         type: f.type,
@@ -116,6 +142,7 @@ export class ReportController {
 
   getComplianceReport = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const violations: Array<{
         type: string;
         faculty?: string;
@@ -127,32 +154,35 @@ export class ReportController {
       const faculty = await this.facultyRepo.find({
         relations: ['assignments'],
       });
+      const scopedFaculty = this.filterFacultyByScope(currentUser, faculty);
       
       // Check night class coverage
       const nightCourses = await this.courseRepo.find({
         where: { requiresNightSection: true },
       });
+      const scopedNightCourses = this.filterCoursesByScope(currentUser, nightCourses);
       
       const nightAssignments = await this.assignmentRepo.find({
         relations: ['course'],
       });
+      const scopedNightAssignments = this.filterAssignmentsByScope(currentUser, nightAssignments);
       
       const coveredNightCourses = new Set(
-        nightAssignments
+        scopedNightAssignments
           .filter(a => a.course.requiresNightSection)
           .map(a => a.courseId)
       );
       
-      const uncoveredNightCourses = nightCourses.filter(
+      const uncoveredNightCourses = scopedNightCourses.filter(
         c => !coveredNightCourses.has(c.id)
       );
       
       res.json({
         violations,
         nightClassCoverage: {
-          total: nightCourses.length,
+          total: scopedNightCourses.length,
           covered: coveredNightCourses.size,
-          percentage: (coveredNightCourses.size / nightCourses.length) * 100,
+          percentage: scopedNightCourses.length > 0 ? (coveredNightCourses.size / scopedNightCourses.length) * 100 : 100,
           uncovered: uncoveredNightCourses,
         },
       });
@@ -163,11 +193,12 @@ export class ReportController {
 
   getITEESSummary = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.find({
         relations: ['iteesHistory'],
       });
       
-      const summary = faculty.map(f => ({
+      const summary = this.filterFacultyByScope(currentUser, faculty).map(f => ({
         facultyId: f.id,
         name: f.fullName,
         latestRating: f.latestITEESRating,
@@ -183,12 +214,13 @@ export class ReportController {
 
   getNightClassesReport = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const nightCourses = await this.courseRepo.find({
         where: { requiresNightSection: true },
         relations: ['assignments', 'assignments.faculty'],
       });
       
-      const report = nightCourses.map(course => ({
+      const report = this.filterCoursesByScope(currentUser, nightCourses).map(course => ({
         courseCode: course.code,
         courseName: course.name,
         program: course.program,
@@ -204,7 +236,11 @@ export class ReportController {
 
   getDepartmentSummary = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const department = req.params.department;
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, department)) {
+        return res.status(404).json({ error: 'Department not found' });
+      }
       
       const faculty = await this.facultyRepo.find({
         where: { department },

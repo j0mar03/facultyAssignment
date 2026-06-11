@@ -23,7 +23,14 @@ export class AuthController {
       }
       
       const token = jwt.sign(
-        { id: user.id, email: user.email, role: user.role },
+        {
+          id: user.id,
+          email: user.email,
+          role: user.role,
+          department: user.department,
+          managedPrograms: user.managedPrograms || [],
+          managedDepartments: user.managedDepartments || [],
+        },
         process.env.JWT_SECRET || 'secret-key',
         { expiresIn: '7d' }
       );
@@ -37,6 +44,8 @@ export class AuthController {
           role: user.role,
           department: user.department,
           college: user.college,
+          managedPrograms: user.managedPrograms || [],
+          managedDepartments: user.managedDepartments || [],
         },
       });
     } catch (error) {

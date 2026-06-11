@@ -121,6 +121,8 @@ const Schedule: React.FC = () => {
   const [filterSection, setFilterSection] = useState<string>('');
   const [filterRoom, setFilterRoom] = useState<string>('');
   const [filterLoadType, setFilterLoadType] = useState<string>('');
+  const [semester, setSemester] = useState<string>('First');
+  const [academicYear, setAcademicYear] = useState<string>('2025-2026');
   const [showConflictsOnly, setShowConflictsOnly] = useState(false);
   
   const { control, handleSubmit, reset, formState: { errors } } = useForm();
@@ -128,7 +130,7 @@ const Schedule: React.FC = () => {
   useEffect(() => {
     loadScheduleData();
     loadFacultyAndCourses();
-  }, []);
+  }, [semester, academicYear]);
 
   useEffect(() => {
     if (allEvents.length > 0) {
@@ -143,7 +145,7 @@ const Schedule: React.FC = () => {
   const loadScheduleData = async () => {
     try {
       setLoading(true);
-      const data = await getScheduleCalendar();
+      const data = await getScheduleCalendar({ semester, academicYear });
       
       const formattedEvents: ScheduleEvent[] = data.map((item: any) => ({
         id: item.id,
@@ -182,7 +184,7 @@ const Schedule: React.FC = () => {
   const loadConflicts = async () => {
     try {
       setConflictsLoading(true);
-      const data = await checkScheduleConflicts();
+      const data = await checkScheduleConflicts({ semester, academicYear });
       const conflictsList = data.conflicts || [];
       setConflicts(conflictsList);
       
@@ -334,8 +336,8 @@ const Schedule: React.FC = () => {
   const handleGenerateSchedule = async () => {
     try {
       const result = await generateSchedule({
-        semester: 'First',
-        academicYear: '2024-2025',
+        semester: semester,
+        academicYear: academicYear,
       });
       
       if (result.success) {
@@ -357,8 +359,8 @@ const Schedule: React.FC = () => {
         dayOfWeek: selectedDate?.start.getDay() || 1,
         startTime: selectedDate?.start.toTimeString().slice(0, 5) || '09:00',
         endTime: selectedDate?.end?.toTimeString().slice(0, 5) || '12:00',
-        semester: 'First',
-        academicYear: '2024-2025',
+        semester: semester,
+        academicYear: academicYear,
       };
 
       await createAssignment(timeSlotData);
@@ -658,6 +660,33 @@ const Schedule: React.FC = () => {
 
               <Collapse in={filterExpanded}>
                 <Grid container spacing={2} sx={{ mt: 1 }}>
+                  <Grid item xs={12} sm={6} md={2}>
+                    <FormControl fullWidth size="small">
+                      <InputLabel>Semester</InputLabel>
+                      <Select
+                        value={semester}
+                        label="Semester"
+                        onChange={(e) => setSemester(e.target.value)}
+                      >
+                        <MenuItem value="First">First Semester</MenuItem>
+                        <MenuItem value="Second">Second Semester</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={2}>
+                    <FormControl fullWidth size="small">
+                      <InputLabel>Academic Year</InputLabel>
+                      <Select
+                        value={academicYear}
+                        label="Academic Year"
+                        onChange={(e) => setAcademicYear(e.target.value)}
+                      >
+                        <MenuItem value="2024-2025">2024-2025</MenuItem>
+                        <MenuItem value="2025-2026">2025-2026</MenuItem>
+                        <MenuItem value="2026-2027">2026-2027</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Grid>
                   <Grid item xs={12} sm={6} md={3}>
                     <FormControl fullWidth size="small">
                       <InputLabel>Faculty</InputLabel>

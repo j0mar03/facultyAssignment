@@ -144,6 +144,9 @@ docker exec -i faculty_load_postgres psql -U postgres -d faculty_load_db < backu
 **Transfer Database to Another Laptop:**
 For detailed instructions on transferring your database data between laptops, see [DATABASE_MIGRATION.md](./DATABASE_MIGRATION.md).
 
+**Deploy to VPS/Production:**
+For production deployment on a VPS server, see [VPS_DEPLOYMENT.md](./VPS_DEPLOYMENT.md).
+
 ## Project Structure
 
 ```

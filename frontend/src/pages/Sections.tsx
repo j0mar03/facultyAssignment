@@ -567,6 +567,19 @@ const Sections: React.FC = () => {
             <MenuItem value="Second">Second Semester</MenuItem>
           </Select>
         </FormControl>
+
+        <FormControl size="small" sx={{ minWidth: 150 }}>
+          <InputLabel>Academic Year</InputLabel>
+          <Select
+            value={filters.academicYear}
+            label="Academic Year"
+            onChange={(e) => setFilters({ ...filters, academicYear: e.target.value })}
+          >
+            <MenuItem value="2024-2025">2024-2025</MenuItem>
+            <MenuItem value="2025-2026">2025-2026</MenuItem>
+            <MenuItem value="2026-2027">2026-2027</MenuItem>
+          </Select>
+        </FormControl>
         
         <FormControl size="small" sx={{ minWidth: 120 }}>
           <InputLabel>Status</InputLabel>
@@ -848,6 +861,33 @@ const Sections: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, sectionCode: e.target.value })}
                 placeholder="e.g., DCPET 1-1"
               />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth>
+                <InputLabel>Semester</InputLabel>
+                <Select
+                  value={formData.semester}
+                  label="Semester"
+                  onChange={(e) => setFormData({ ...formData, semester: e.target.value })}
+                >
+                  <MenuItem value="First">First Semester</MenuItem>
+                  <MenuItem value="Second">Second Semester</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth>
+                <InputLabel>Academic Year</InputLabel>
+                <Select
+                  value={formData.academicYear}
+                  label="Academic Year"
+                  onChange={(e) => setFormData({ ...formData, academicYear: e.target.value })}
+                >
+                  <MenuItem value="2024-2025">2024-2025</MenuItem>
+                  <MenuItem value="2025-2026">2025-2026</MenuItem>
+                  <MenuItem value="2026-2027">2026-2027</MenuItem>
+                </Select>
+              </FormControl>
             </Grid>
             <Grid item xs={12} sm={6}>
               <FormControl fullWidth>

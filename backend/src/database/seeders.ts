@@ -27,13 +27,6 @@ export class DatabaseSeeder {
 
   private static async seedUsers() {
     const userRepo = AppDataSource.getRepository(User);
-    
-    // Check if admin user already exists
-    const existingAdmin = await userRepo.findOne({ where: { email: 'admin@pup.edu.ph' } });
-    if (existingAdmin) {
-      console.log('Admin user already exists, skipping user seeding');
-      return;
-    }
 
     const users = [
       {
@@ -53,6 +46,45 @@ export class DatabaseSeeder {
         role: 'Chair',
         department: 'Department Of Computer And Electronics Engineering Technology',
         college: 'College of Engineering',
+        managedPrograms: [
+          'Diploma in Computer Engineering Technology',
+          'Diploma in Electronics Engineering Technology',
+        ],
+        managedDepartments: ['Department Of Computer And Electronics Engineering Technology'],
+      },
+      {
+        email: 'chair.domit@pup.edu.ph',
+        password: await bcrypt.hash('chair123', 10),
+        firstName: 'DOMIT',
+        lastName: 'Chair',
+        role: 'Chair',
+        department: 'Office Management Technology Department',
+        college: 'College of Engineering',
+        managedPrograms: [
+          'Diploma in Office Management Technology',
+          'Diploma in Information Technology',
+        ],
+        managedDepartments: [
+          'Office Management Technology Department',
+          'Information Technology Department',
+        ],
+      },
+      {
+        email: 'chair.dmeet@pup.edu.ph',
+        password: await bcrypt.hash('chair123', 10),
+        firstName: 'DMEET',
+        lastName: 'Chair',
+        role: 'Chair',
+        department: 'Mechanical Engineering Department',
+        college: 'College of Engineering',
+        managedPrograms: [
+          'Diploma in Mechanical Engineering',
+          'Diploma in Electrical Engineering',
+        ],
+        managedDepartments: [
+          'Mechanical Engineering Department',
+          'Electrical Engineering Department',
+        ],
       },
       {
         email: 'dean.engineering@pup.edu.ph',
@@ -75,8 +107,14 @@ export class DatabaseSeeder {
     ];
 
     for (const userData of users) {
-      const user = userRepo.create(userData);
-      await userRepo.save(user);
+      const existingUser = await userRepo.findOne({ where: { email: userData.email } });
+      if (existingUser) {
+        userRepo.merge(existingUser, userData);
+        await userRepo.save(existingUser);
+      } else {
+        const user = userRepo.create(userData);
+        await userRepo.save(user);
+      }
     }
 
     console.log('Users seeded successfully');

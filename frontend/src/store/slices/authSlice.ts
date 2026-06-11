@@ -5,6 +5,9 @@ interface User {
   email: string;
   name: string;
   role: string;
+  department?: string | null;
+  managedPrograms?: string[];
+  managedDepartments?: string[];
 }
 
 interface AuthState {

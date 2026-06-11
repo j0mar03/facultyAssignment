@@ -30,6 +30,12 @@ export class User {
   @Column({ nullable: true })
   college!: string;
 
+  @Column('jsonb', { nullable: true })
+  managedPrograms?: string[];
+
+  @Column('jsonb', { nullable: true })
+  managedDepartments?: string[];
+
   @Column({ default: true })
   isActive!: boolean;
 

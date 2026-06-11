@@ -5,6 +5,8 @@ import { ITEESRecord } from '../entities/ITEESRecord';
 import { Assignment } from '../entities/Assignment';
 import { Section } from '../entities/Section';
 import { ConstraintService } from '../services/ConstraintService';
+import { AuthRequest } from '../middleware/auth';
+import { canAccessDepartment, isScopedChair } from '../utils/accessScope';
 
 export class FacultyController {
   private facultyRepo = AppDataSource.getRepository(Faculty);
@@ -14,11 +16,15 @@ export class FacultyController {
 
   getAll = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.find({
         relations: ['iteesHistory'],
         order: { lastName: 'ASC', firstName: 'ASC' },
       });
-      res.json(faculty);
+      const visibleFaculty = isScopedChair(currentUser)
+        ? faculty.filter(member => canAccessDepartment(currentUser, member.department))
+        : faculty;
+      res.json(visibleFaculty);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch faculty' });
     }
@@ -26,12 +32,16 @@ export class FacultyController {
 
   getById = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.findOne({
         where: { id: req.params.id },
         relations: ['iteesHistory', 'assignments'],
       });
       
       if (!faculty) {
+        return res.status(404).json({ error: 'Faculty not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, faculty.department)) {
         return res.status(404).json({ error: 'Faculty not found' });
       }
       
@@ -43,6 +53,10 @@ export class FacultyController {
 
   create = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, req.body.department)) {
+        return res.status(403).json({ error: 'You do not have access to this department' });
+      }
       const faculty = this.facultyRepo.create(req.body);
       const saved = await this.facultyRepo.save(faculty);
       res.status(201).json(saved);
@@ -53,10 +67,15 @@ export class FacultyController {
 
   update = async (req: Request, res: Response) => {
     try {
-      const result = await this.facultyRepo.update(req.params.id, req.body);
-      if (result.affected === 0) {
+      const currentUser = (req as AuthRequest).user;
+      const existing = await this.facultyRepo.findOne({ where: { id: req.params.id } });
+      if (!existing) {
         return res.status(404).json({ error: 'Faculty not found' });
       }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, existing.department)) {
+        return res.status(403).json({ error: 'You do not have access to this department' });
+      }
+      await this.facultyRepo.update(req.params.id, req.body);
       const updated = await this.facultyRepo.findOne({ where: { id: req.params.id } });
       res.json(updated);
     } catch (error) {
@@ -66,12 +85,16 @@ export class FacultyController {
 
   delete = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const facultyId = req.params.id;
       
       // Check if faculty exists
       const faculty = await this.facultyRepo.findOne({ where: { id: facultyId } });
       if (!faculty) {
         return res.status(404).json({ error: 'Faculty not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, faculty.department)) {
+        return res.status(403).json({ error: 'You do not have access to this department' });
       }
 
       // Check for dependencies
@@ -113,12 +136,16 @@ export class FacultyController {
 
   forceDelete = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const facultyId = req.params.id;
       
       // Check if faculty exists
       const faculty = await this.facultyRepo.findOne({ where: { id: facultyId } });
       if (!faculty) {
         return res.status(404).json({ error: 'Faculty not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, faculty.department)) {
+        return res.status(403).json({ error: 'You do not have access to this department' });
       }
 
       // Delete related records first

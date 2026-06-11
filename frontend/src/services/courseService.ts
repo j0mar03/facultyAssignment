@@ -20,6 +20,18 @@ export interface Course {
   assignments?: any[];
 }
 
+export interface DiplomaProgramCatalogItem {
+  program: string;
+  department: string;
+}
+
+export interface CourseFilters {
+  semester?: string;
+  academicYear?: string;
+  program?: string;
+  department?: string;
+}
+
 export interface CreateCourseData {
   code: string;
   name: string;
@@ -36,8 +48,8 @@ export interface CreateCourseData {
 }
 
 class CourseService {
-  async getAllCourses(): Promise<Course[]> {
-    const response = await api.get('/courses');
+  async getAllCourses(filters?: CourseFilters): Promise<Course[]> {
+    const response = await api.get('/courses', { params: filters });
     return response.data;
   }
 
@@ -48,6 +60,16 @@ class CourseService {
 
   async getCoursesBySemester(semester: string, academicYear: string): Promise<Course[]> {
     const response = await api.get(`/courses/semester/${semester}/${academicYear}`);
+    return response.data;
+  }
+
+  async getDiplomaProgramCatalog(): Promise<{
+    programs: string[];
+    departments: string[];
+    catalog: DiplomaProgramCatalogItem[];
+    departmentsByProgram: Record<string, string[]>;
+  }> {
+    const response = await api.get('/courses/catalog/programs');
     return response.data;
   }
 

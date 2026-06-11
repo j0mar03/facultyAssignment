@@ -75,8 +75,8 @@ export const forceDeleteFaculty = async (id: string) => {
 };
 
 // Course API
-export const getCourses = async () => {
-  const response = await api.get('/courses');
+export const getCourses = async (params?: any) => {
+  const response = await api.get('/courses', { params });
   return response.data;
 };
 
@@ -86,8 +86,8 @@ export const createCourse = async (data: any) => {
 };
 
 // Assignment API
-export const getAssignments = async () => {
-  const response = await api.get('/assignments');
+export const getAssignments = async (params?: any) => {
+  const response = await api.get('/assignments', { params });
   return response.data;
 };
 
@@ -117,8 +117,8 @@ export const generateSchedule = async (data: any) => {
   return response.data;
 };
 
-export const getScheduleCalendar = async () => {
-  const response = await api.get('/schedule/calendar');
+export const getScheduleCalendar = async (params?: any) => {
+  const response = await api.get('/schedule/calendar', { params });
   return response.data;
 };
 
@@ -128,8 +128,8 @@ export const getFacultyCalendar = async (facultyId?: string) => {
   return response.data;
 };
 
-export const checkScheduleConflicts = async () => {
-  const response = await api.get('/schedule/conflicts');
+export const checkScheduleConflicts = async (params?: any) => {
+  const response = await api.get('/schedule/conflicts', { params });
   return response.data;
 };
 

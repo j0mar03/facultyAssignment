@@ -14,14 +14,25 @@ export class ScheduleController {
 
   getCalendar = async (req: Request, res: Response) => {
     try {
+      const { semester, academicYear } = req.query;
+      
       // Get all assigned sections with faculty and course information
-      const sections = await this.sectionRepo.createQueryBuilder('section')
+      const query = this.sectionRepo.createQueryBuilder('section')
         .leftJoinAndSelect('section.faculty', 'faculty')
         .leftJoinAndSelect('section.course', 'course')
         .where('section.status = :status', { status: 'Assigned' })
         .andWhere('section.isActive = :isActive', { isActive: true })
-        .andWhere('section.facultyId IS NOT NULL')
-        .getMany();
+        .andWhere('section.facultyId IS NOT NULL');
+      
+      if (semester) {
+        query.andWhere('section.semester = :semester', { semester });
+      }
+      
+      if (academicYear) {
+        query.andWhere('section.academicYear = :academicYear', { academicYear });
+      }
+      
+      const sections = await query.getMany();
       
       const events: any[] = [];
       
@@ -106,105 +117,104 @@ export class ScheduleController {
 
   checkConflicts = async (req: Request, res: Response) => {
     try {
+      const { semester, academicYear } = req.query;
       const conflicts = [];
       
       // Check conflicts in sections (primary source for calendar)
       // Group by semester and academic year to only check conflicts within the same term
-      const sections = await this.sectionRepo.createQueryBuilder('section')
+      const query = this.sectionRepo.createQueryBuilder('section')
         .leftJoinAndSelect('section.faculty', 'faculty')
         .leftJoinAndSelect('section.course', 'course')
         .where('section.facultyId IS NOT NULL')
         .andWhere('section.isActive = :isActive', { isActive: true })
-        .andWhere('section.status = :status', { status: 'Assigned' })
-        .getMany();
+        .andWhere('section.status = :status', { status: 'Assigned' });
       
-      // Group sections by semester and academic year
-      const sectionsByTerm = new Map<string, typeof sections>();
-      sections.forEach(section => {
-        const key = `${section.semester}-${section.academicYear}`;
-        if (!sectionsByTerm.has(key)) {
-          sectionsByTerm.set(key, []);
-        }
-        sectionsByTerm.get(key)!.push(section);
-      });
+      if (semester) {
+        query.andWhere('section.semester = :semester', { semester });
+      }
       
-      // Check conflicts within each term separately
-      for (const [term, termSections] of sectionsByTerm.entries()) {
-        // Check faculty time conflicts - only if different sections/courses
-        for (let i = 0; i < termSections.length; i++) {
-          for (let j = i + 1; j < termSections.length; j++) {
-            const s1 = termSections[i];
-            const s2 = termSections[j];
+      if (academicYear) {
+        query.andWhere('section.academicYear = :academicYear', { academicYear });
+      }
+      
+      const sections = await query.getMany();
+      
+      // Since we already filtered by term in the query, we don't need to group by term anymore
+      // but the original code had grouping logic. I will simplify it to use the fetched sections.
+      
+      // Check conflicts within the fetched sections
+      for (let i = 0; i < sections.length; i++) {
+        for (let j = i + 1; j < sections.length; j++) {
+          const s1 = sections[i];
+          const s2 = sections[j];
+          
+          // Same semester and year is already guaranteed by the query
+          
+          // Skip if same section
+          if (s1.id === s2.id) continue;
+          
+          // Faculty conflict: Same faculty, different courses/sections, overlapping time
+          if (s1.facultyId === s2.facultyId && 
+              s1.courseId !== s2.courseId && 
+              s1.timeSlots && s2.timeSlots) {
             
-            // Skip if same section (a section can have multiple time slots, that's not a conflict)
-            if (s1.id === s2.id) continue;
-            
-            // Faculty conflict: Same faculty, different courses/sections, overlapping time
-            if (s1.facultyId === s2.facultyId && 
-                s1.courseId !== s2.courseId && // Must be different courses
-                s1.timeSlots && s2.timeSlots) {
-              
-              // Check if any time slots overlap
-              for (const slot1 of s1.timeSlots) {
-                for (const slot2 of s2.timeSlots) {
-                  if (slot1.dayOfWeek === slot2.dayOfWeek) {
-                    const start1 = this.timeToMinutes(slot1.startTime);
-                    const end1 = this.timeToMinutes(slot1.endTime);
-                    const start2 = this.timeToMinutes(slot2.startTime);
-                    const end2 = this.timeToMinutes(slot2.endTime);
-                    
-                    // Check for actual time overlap (not just same time)
-                    if (start1 < end2 && start2 < end1) {
-                      conflicts.push({
-                        faculty: s1.faculty?.fullName || `${s1.faculty?.firstName} ${s1.faculty?.lastName}`,
-                        course1: s1.course.code,
-                        course2: s2.course.code,
-                        section1: s1.sectionCode,
-                        section2: s2.sectionCode,
-                        day: slot1.dayOfWeek,
-                        time1: `${slot1.startTime}-${slot1.endTime}`,
-                        time2: `${slot2.startTime}-${slot2.endTime}`,
-                        type: 'faculty',
-                        semester: s1.semester,
-                        academicYear: s1.academicYear,
-                      });
-                    }
+            for (const slot1 of s1.timeSlots) {
+              for (const slot2 of s2.timeSlots) {
+                if (slot1.dayOfWeek === slot2.dayOfWeek) {
+                  const start1 = this.timeToMinutes(slot1.startTime);
+                  const end1 = this.timeToMinutes(slot1.endTime);
+                  const start2 = this.timeToMinutes(slot2.startTime);
+                  const end2 = this.timeToMinutes(slot2.endTime);
+                  
+                  if (start1 < end2 && start2 < end1) {
+                    conflicts.push({
+                      faculty: s1.faculty?.fullName || `${s1.faculty?.firstName} ${s1.faculty?.lastName}`,
+                      course1: s1.course.code,
+                      course2: s2.course.code,
+                      section1: s1.sectionCode,
+                      section2: s2.sectionCode,
+                      day: slot1.dayOfWeek,
+                      time1: `${slot1.startTime}-${slot1.endTime}`,
+                      time2: `${slot2.startTime}-${slot2.endTime}`,
+                      type: 'faculty',
+                      semester: s1.semester,
+                      academicYear: s1.academicYear,
+                    });
                   }
                 }
               }
             }
+          }
+          
+          // Room conflict: Same room, different sections, overlapping time
+          if (s1.room && s2.room && 
+              s1.room.trim() === s2.room.trim() && 
+              s1.id !== s2.id && 
+              s1.timeSlots && s2.timeSlots) {
             
-            // Room conflict: Same room, different sections, overlapping time
-            if (s1.room && s2.room && 
-                s1.room.trim() === s2.room.trim() && // Same room (trimmed for comparison)
-                s1.id !== s2.id && // Different sections
-                s1.timeSlots && s2.timeSlots) {
-              
-              for (const slot1 of s1.timeSlots) {
-                for (const slot2 of s2.timeSlots) {
-                  if (slot1.dayOfWeek === slot2.dayOfWeek) {
-                    const start1 = this.timeToMinutes(slot1.startTime);
-                    const end1 = this.timeToMinutes(slot1.endTime);
-                    const start2 = this.timeToMinutes(slot2.startTime);
-                    const end2 = this.timeToMinutes(slot2.endTime);
-                    
-                    // Check for actual time overlap
-                    if (start1 < end2 && start2 < end1) {
-                      conflicts.push({
-                        faculty: `Room: ${s1.room}`,
-                        course1: s1.course.code,
-                        course2: s2.course.code,
-                        section1: s1.sectionCode,
-                        section2: s2.sectionCode,
-                        room: s1.room,
-                        day: slot1.dayOfWeek,
-                        time1: `${slot1.startTime}-${slot1.endTime}`,
-                        time2: `${slot2.startTime}-${slot2.endTime}`,
-                        type: 'room',
-                        semester: s1.semester,
-                        academicYear: s1.academicYear,
-                      });
-                    }
+            for (const slot1 of s1.timeSlots) {
+              for (const slot2 of s2.timeSlots) {
+                if (slot1.dayOfWeek === slot2.dayOfWeek) {
+                  const start1 = this.timeToMinutes(slot1.startTime);
+                  const end1 = this.timeToMinutes(slot1.endTime);
+                  const start2 = this.timeToMinutes(slot2.startTime);
+                  const end2 = this.timeToMinutes(slot2.endTime);
+                  
+                  if (start1 < end2 && start2 < end1) {
+                    conflicts.push({
+                      faculty: `Room: ${s1.room}`,
+                      course1: s1.course.code,
+                      course2: s2.course.code,
+                      section1: s1.sectionCode,
+                      section2: s2.sectionCode,
+                      room: s1.room,
+                      day: slot1.dayOfWeek,
+                      time1: `${slot1.startTime}-${slot1.endTime}`,
+                      time2: `${slot2.startTime}-${slot2.endTime}`,
+                      type: 'room',
+                      semester: s1.semester,
+                      academicYear: s1.academicYear,
+                    });
                   }
                 }
               }
@@ -213,12 +223,21 @@ export class ScheduleController {
         }
       }
       
-      // Also check assignments for backward compatibility (only if they're not already covered by sections)
-      // Only check assignments that don't have corresponding sections
-      const assignments = await this.assignmentRepo.find({
-        relations: ['faculty', 'course'],
-        where: { status: 'Active' }
-      });
+      // Also check assignments
+      const assignmentQuery = this.assignmentRepo.createQueryBuilder('assignment')
+        .leftJoinAndSelect('assignment.faculty', 'faculty')
+        .leftJoinAndSelect('assignment.course', 'course')
+        .where('assignment.status = :status', { status: 'Active' });
+      
+      if (semester) {
+        assignmentQuery.andWhere('assignment.semester = :semester', { semester });
+      }
+      
+      if (academicYear) {
+        assignmentQuery.andWhere('assignment.academicYear = :academicYear', { academicYear });
+      }
+      
+      const assignments = await assignmentQuery.getMany();
       
       // Only check assignments that are in different courses (same logic as sections)
       for (let i = 0; i < assignments.length; i++) {

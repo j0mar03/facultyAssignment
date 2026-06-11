@@ -5,6 +5,8 @@ import { Faculty } from '../entities/Faculty';
 import { Course } from '../entities/Course';
 import { Section } from '../entities/Section';
 import { ConstraintService } from '../services/ConstraintService';
+import { AuthRequest } from '../middleware/auth';
+import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class AssignmentController {
   private assignmentRepo = AppDataSource.getRepository(Assignment);
@@ -14,13 +16,28 @@ export class AssignmentController {
 
   getAll = async (req: Request, res: Response) => {
     try {
+      const { semester, academicYear } = req.query;
+      const currentUser = (req as AuthRequest).user;
+      const where: any = {};
+      
+      if (semester) where.semester = semester;
+      if (academicYear) where.academicYear = academicYear;
+      
       const assignments = await this.assignmentRepo.find({
+        where,
         relations: ['faculty', 'course', 'sectionEntity'],
         order: {
           createdAt: 'DESC'
         }
       });
-      res.json(assignments);
+      const visibleAssignments = isScopedChair(currentUser)
+        ? assignments.filter(assignment =>
+            canAccessDepartment(currentUser, assignment.course?.department) ||
+            canAccessProgram(currentUser, assignment.course?.program) ||
+            canAccessDepartment(currentUser, assignment.faculty?.department)
+          )
+        : assignments;
+      res.json(visibleAssignments);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch assignments' });
     }
@@ -28,11 +45,20 @@ export class AssignmentController {
 
   getById = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const assignment = await this.assignmentRepo.findOne({
         where: { id: req.params.id },
         relations: ['faculty', 'course', 'sectionEntity'],
       });
       if (!assignment) {
+        return res.status(404).json({ error: 'Assignment not found' });
+      }
+      if (
+        isScopedChair(currentUser) &&
+        !canAccessDepartment(currentUser, assignment.course?.department) &&
+        !canAccessProgram(currentUser, assignment.course?.program) &&
+        !canAccessDepartment(currentUser, assignment.faculty?.department)
+      ) {
         return res.status(404).json({ error: 'Assignment not found' });
       }
       res.json(assignment);
@@ -43,7 +69,25 @@ export class AssignmentController {
 
   create = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const assignmentData = req.body;
+      const [faculty, course] = await Promise.all([
+        this.facultyRepo.findOne({ where: { id: assignmentData.facultyId } }),
+        this.courseRepo.findOne({ where: { id: assignmentData.courseId } }),
+      ]);
+
+      if (!faculty || !course) {
+        return res.status(400).json({ error: 'Faculty or course not found' });
+      }
+
+      if (
+        isScopedChair(currentUser) &&
+        !canAccessDepartment(currentUser, course.department) &&
+        !canAccessProgram(currentUser, course.program) &&
+        !canAccessDepartment(currentUser, faculty.department)
+      ) {
+        return res.status(403).json({ error: 'You do not have access to this assignment scope' });
+      }
       
       // Check if there's a matching section for this assignment
       if (assignmentData.section) {
@@ -69,19 +113,16 @@ export class AssignmentController {
             await this.sectionRepo.save(matchingSection);
             
             // Update faculty load
-            const faculty = await this.facultyRepo.findOne({ where: { id: assignmentData.facultyId } });
-            if (faculty) {
-              const contactHours = parseInt(String(assignmentData.contactHours || 0));
-              const isExtraLoad = assignmentData.type === 'Extra';
-              
-              if (isExtraLoad) {
-                faculty.currentExtraLoad = parseInt(String(faculty.currentExtraLoad)) + contactHours;
-              } else {
-                faculty.currentRegularLoad = parseInt(String(faculty.currentRegularLoad)) + contactHours;
-              }
-              
-              await this.facultyRepo.save(faculty);
+            const contactHours = parseInt(String(assignmentData.contactHours || 0));
+            const isExtraLoad = assignmentData.type === 'Extra';
+            
+            if (isExtraLoad) {
+              faculty.currentExtraLoad = parseInt(String(faculty.currentExtraLoad)) + contactHours;
+            } else {
+              faculty.currentRegularLoad = parseInt(String(faculty.currentRegularLoad)) + contactHours;
             }
+            
+            await this.facultyRepo.save(faculty);
           }
         }
       }
@@ -107,10 +148,24 @@ export class AssignmentController {
 
   update = async (req: Request, res: Response) => {
     try {
-      const result = await this.assignmentRepo.update(req.params.id, req.body);
-      if (result.affected === 0) {
+      const currentUser = (req as AuthRequest).user;
+      const assignment = await this.assignmentRepo.findOne({
+        where: { id: req.params.id },
+        relations: ['faculty', 'course'],
+      });
+      if (!assignment) {
         return res.status(404).json({ error: 'Assignment not found' });
       }
+      if (
+        isScopedChair(currentUser) &&
+        !canAccessDepartment(currentUser, assignment.course?.department) &&
+        !canAccessProgram(currentUser, assignment.course?.program) &&
+        !canAccessDepartment(currentUser, assignment.faculty?.department)
+      ) {
+        return res.status(403).json({ error: 'You do not have access to this assignment scope' });
+      }
+
+      await this.assignmentRepo.update(req.params.id, req.body);
       const updated = await this.assignmentRepo.findOne({ where: { id: req.params.id } });
       res.json(updated);
     } catch (error) {
@@ -120,10 +175,24 @@ export class AssignmentController {
 
   delete = async (req: Request, res: Response) => {
     try {
-      const result = await this.assignmentRepo.delete(req.params.id);
-      if (result.affected === 0) {
+      const currentUser = (req as AuthRequest).user;
+      const assignment = await this.assignmentRepo.findOne({
+        where: { id: req.params.id },
+        relations: ['faculty', 'course'],
+      });
+      if (!assignment) {
         return res.status(404).json({ error: 'Assignment not found' });
       }
+      if (
+        isScopedChair(currentUser) &&
+        !canAccessDepartment(currentUser, assignment.course?.department) &&
+        !canAccessProgram(currentUser, assignment.course?.program) &&
+        !canAccessDepartment(currentUser, assignment.faculty?.department)
+      ) {
+        return res.status(403).json({ error: 'You do not have access to this assignment scope' });
+      }
+
+      await this.assignmentRepo.delete(req.params.id);
       res.status(204).send();
     } catch (error) {
       res.status(400).json({ error: 'Failed to delete assignment' });
@@ -152,11 +221,18 @@ export class AssignmentController {
 
   getByFaculty = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const assignments = await this.assignmentRepo.find({
         where: { facultyId: req.params.facultyId },
         relations: ['course'],
       });
-      res.json(assignments);
+      const visibleAssignments = isScopedChair(currentUser)
+        ? assignments.filter(assignment =>
+            canAccessDepartment(currentUser, assignment.course?.department) ||
+            canAccessProgram(currentUser, assignment.course?.program)
+          )
+        : assignments;
+      res.json(visibleAssignments);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch faculty assignments' });
     }
@@ -164,11 +240,15 @@ export class AssignmentController {
 
   getByCourse = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const assignments = await this.assignmentRepo.find({
         where: { courseId: req.params.courseId },
         relations: ['faculty'],
       });
-      res.json(assignments);
+      const visibleAssignments = isScopedChair(currentUser)
+        ? assignments.filter(assignment => canAccessDepartment(currentUser, assignment.faculty?.department))
+        : assignments;
+      res.json(visibleAssignments);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch course assignments' });
     }

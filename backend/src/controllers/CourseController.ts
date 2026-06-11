@@ -1,14 +1,38 @@
 import { Request, Response } from 'express';
 import { AppDataSource } from '../config/database';
 import { Course } from '../entities/Course';
+import { AuthRequest } from '../middleware/auth';
+import {
+  getCatalogDepartments,
+  getCatalogDepartmentsForProgram,
+  getCatalogPrograms,
+  diplomaProgramCatalog,
+} from '../config/diplomaPrograms';
+import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class CourseController {
   private courseRepo = AppDataSource.getRepository(Course);
 
   getAll = async (req: Request, res: Response) => {
     try {
-      const courses = await this.courseRepo.find();
-      res.json(courses);
+      const { semester, academicYear, program, department } = req.query;
+      const where: any = { isActive: true };
+      const currentUser = (req as AuthRequest).user;
+      
+      if (semester) where.semester = semester;
+      if (academicYear) where.academicYear = academicYear;
+      if (program) where.program = program;
+      if (department) where.department = department;
+      
+      const courses = await this.courseRepo.find({ where });
+      const visibleCourses = isScopedChair(currentUser)
+        ? courses.filter(course =>
+            canAccessDepartment(currentUser, course.department) ||
+            canAccessProgram(currentUser, course.program)
+          )
+        : courses;
+
+      res.json(visibleCourses);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch courses' });
     }
@@ -16,10 +40,14 @@ export class CourseController {
 
   getById = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const course = await this.courseRepo.findOne({
         where: { id: req.params.id },
       });
       if (!course) {
+        return res.status(404).json({ error: 'Course not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, course.department) && !canAccessProgram(currentUser, course.program)) {
         return res.status(404).json({ error: 'Course not found' });
       }
       res.json(course);
@@ -30,6 +58,10 @@ export class CourseController {
 
   create = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, req.body.department) && !canAccessProgram(currentUser, req.body.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
+      }
       const course = this.courseRepo.create(req.body);
       const saved = await this.courseRepo.save(course);
       res.status(201).json(saved);
@@ -40,10 +72,15 @@ export class CourseController {
 
   update = async (req: Request, res: Response) => {
     try {
-      const result = await this.courseRepo.update(req.params.id, req.body);
-      if (result.affected === 0) {
+      const currentUser = (req as AuthRequest).user;
+      const existing = await this.courseRepo.findOne({ where: { id: req.params.id } });
+      if (!existing) {
         return res.status(404).json({ error: 'Course not found' });
       }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, existing.department) && !canAccessProgram(currentUser, existing.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
+      }
+      await this.courseRepo.update(req.params.id, req.body);
       const updated = await this.courseRepo.findOne({ where: { id: req.params.id } });
       res.json(updated);
     } catch (error) {
@@ -53,10 +90,15 @@ export class CourseController {
 
   delete = async (req: Request, res: Response) => {
     try {
-      const result = await this.courseRepo.delete(req.params.id);
-      if (result.affected === 0) {
+      const currentUser = (req as AuthRequest).user;
+      const existing = await this.courseRepo.findOne({ where: { id: req.params.id } });
+      if (!existing) {
         return res.status(404).json({ error: 'Course not found' });
       }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, existing.department) && !canAccessProgram(currentUser, existing.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
+      }
+      await this.courseRepo.delete(req.params.id);
       res.status(204).send();
     } catch (error) {
       res.status(400).json({ error: 'Failed to delete course' });
@@ -85,6 +127,22 @@ export class CourseController {
       res.json(courses);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch courses by semester' });
+    }
+  };
+
+  getProgramCatalog = async (_req: Request, res: Response) => {
+    try {
+      res.json({
+        programs: getCatalogPrograms(),
+        departments: getCatalogDepartments(),
+        catalog: diplomaProgramCatalog,
+        departmentsByProgram: diplomaProgramCatalog.reduce<Record<string, string[]>>((acc, item) => {
+          acc[item.program] = getCatalogDepartmentsForProgram(item.program);
+          return acc;
+        }, {}),
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to fetch diploma program catalog' });
     }
   };
 }

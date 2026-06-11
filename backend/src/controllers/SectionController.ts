@@ -6,6 +6,8 @@ import { Faculty } from '../entities/Faculty';
 import { Assignment } from '../entities/Assignment';
 import { Room } from '../entities/Room';
 import { ConstraintService } from '../services/ConstraintService';
+import { AuthRequest } from '../middleware/auth';
+import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class SectionController {
   private sectionRepo = AppDataSource.getRepository(Section);
@@ -17,6 +19,7 @@ export class SectionController {
   // Get all sections with filters
   getAllSections = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { 
         semester, 
         academicYear, 
@@ -69,7 +72,15 @@ export class SectionController {
         sectionsWithConflicts = await this.detectConflicts(sections);
       }
 
-      res.json(sectionsWithConflicts);
+      const visibleSections = isScopedChair(currentUser)
+        ? sectionsWithConflicts.filter(section =>
+            canAccessDepartment(currentUser, section.course?.department) ||
+            canAccessProgram(currentUser, section.course?.program) ||
+            canAccessProgram(currentUser, section.sectionCode)
+          )
+        : sectionsWithConflicts;
+
+      res.json(visibleSections);
     } catch (error) {
       console.error('Get sections error:', error);
       res.status(500).json({ error: 'Failed to fetch sections' });
@@ -79,6 +90,7 @@ export class SectionController {
   // Get section by ID
   getSectionById = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { id } = req.params;
       
       const section = await this.sectionRepo.findOne({
@@ -87,6 +99,13 @@ export class SectionController {
       });
 
       if (!section) {
+        return res.status(404).json({ error: 'Section not found' });
+      }
+      if (
+        isScopedChair(currentUser) &&
+        !canAccessDepartment(currentUser, section.course.department) &&
+        !canAccessProgram(currentUser, section.course.program)
+      ) {
         return res.status(404).json({ error: 'Section not found' });
       }
 
@@ -100,6 +119,7 @@ export class SectionController {
   // Create new section
   createSection = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const {
         sectionCode,
         courseId,
@@ -120,6 +140,9 @@ export class SectionController {
       const course = await this.courseRepo.findOne({ where: { id: courseId } });
       if (!course) {
         return res.status(400).json({ error: 'Course not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, course.department) && !canAccessProgram(currentUser, course.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
       }
 
       // Convert empty string to null/undefined for optional fields
@@ -198,6 +221,7 @@ export class SectionController {
   // Update section
   updateSection = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { id } = req.params;
       const updateData = req.body;
 
@@ -215,6 +239,9 @@ export class SectionController {
       const course = await this.courseRepo.findOne({ where: { id: section.courseId } });
       if (!course) {
         return res.status(400).json({ error: 'Course not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, course.department) && !canAccessProgram(currentUser, course.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
       }
 
       // Convert empty string to null/undefined for optional fields
@@ -499,11 +526,16 @@ export class SectionController {
   // Delete section
   deleteSection = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { id } = req.params;
       
       const section = await this.sectionRepo.findOne({ where: { id } });
       if (!section) {
         return res.status(404).json({ error: 'Section not found' });
+      }
+      const course = await this.courseRepo.findOne({ where: { id: section.courseId } });
+      if (isScopedChair(currentUser) && course && !canAccessDepartment(currentUser, course.department) && !canAccessProgram(currentUser, course.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
       }
 
       // Check if section has active assignments
@@ -530,6 +562,7 @@ export class SectionController {
   // Get sections overview for chairperson dashboard
   getSectionsOverview = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { semester, academicYear } = req.query;
 
       let whereClause: any = { isActive: true };
@@ -540,15 +573,22 @@ export class SectionController {
         where: whereClause,
         relations: ['course', 'faculty']
       });
+      const visibleSections = isScopedChair(currentUser)
+        ? sections.filter(section =>
+            canAccessDepartment(currentUser, section.course?.department) ||
+            canAccessProgram(currentUser, section.course?.program) ||
+            canAccessProgram(currentUser, section.sectionCode)
+          )
+        : sections;
 
-      const totalSections = sections.length;
-      const assignedSections = sections.filter(s => s.facultyId).length;
+      const totalSections = visibleSections.length;
+      const assignedSections = visibleSections.filter(s => s.facultyId).length;
       const unassignedSections = totalSections - assignedSections;
-      const nightSections = sections.filter(s => s.isNightSection).length;
-      const assignedNightSections = sections.filter(s => s.isNightSection && s.facultyId).length;
+      const nightSections = visibleSections.filter(s => s.isNightSection).length;
+      const assignedNightSections = visibleSections.filter(s => s.isNightSection && s.facultyId).length;
 
       // Group by course
-      const courseGrouping = sections.reduce((acc, section) => {
+      const courseGrouping = visibleSections.reduce((acc, section) => {
         const courseCode = section.course.code;
         if (!acc[courseCode]) {
           acc[courseCode] = {
@@ -860,6 +900,7 @@ export class SectionController {
   // Assign faculty to section directly
   assignFacultyToSection = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { sectionId } = req.params;
       const { facultyId, room } = req.body;
 
@@ -870,6 +911,9 @@ export class SectionController {
 
       if (!section) {
         return res.status(404).json({ error: 'Section not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, section.course.department) && !canAccessProgram(currentUser, section.course.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
       }
 
       // Validate faculty exists
@@ -1034,6 +1078,7 @@ export class SectionController {
   // Unassign faculty from section
   unassignFacultyFromSection = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { sectionId } = req.params;
 
       const section = await this.sectionRepo.findOne({
@@ -1043,6 +1088,9 @@ export class SectionController {
 
       if (!section) {
         return res.status(404).json({ error: 'Section not found' });
+      }
+      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, section.course.department) && !canAccessProgram(currentUser, section.course.program)) {
+        return res.status(403).json({ error: 'You do not have access to this diploma program' });
       }
 
       if (!section.facultyId) {
