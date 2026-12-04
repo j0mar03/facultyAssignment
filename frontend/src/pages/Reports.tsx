@@ -12,6 +12,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TableSortLabel,
   Paper,
   Chip,
   Alert,
@@ -46,11 +47,21 @@ import {
 import {
   getLoadDistributionReport,
   getComplianceReport,
-  exportMonitoringSheet,
-  getFaculty,
+  getAssignments,
 } from '../services/api';
-import { sectionService } from '../services/sectionService';
+import { useTerm } from '../context/TermContext';
 import * as XLSX from 'xlsx';
+
+interface FacultySubjectDetail {
+  courseCode: string;
+  courseName: string;
+  section: string;
+  day: string;
+  time: string;
+  room: string;
+  loadType: string;
+  hours: number;
+}
 
 interface LoadDistribution {
   facultyId: string;
@@ -59,15 +70,31 @@ interface LoadDistribution {
   department: string;
   regularLoad: number;
   extraLoad: number;
+  temporaryLoad: number;
   totalLoad: number;
+  sections?: number;
   assignments: number;
+  subjects?: FacultySubjectDetail[];
 }
+
+type LoadSortField =
+  | 'name'
+  | 'type'
+  | 'department'
+  | 'regularLoad'
+  | 'extraLoad'
+  | 'temporaryLoad'
+  | 'totalLoad'
+  | 'sections'
+  | 'status';
 
 interface ComplianceReport {
   violations: Array<{
     type: string;
     faculty?: string;
+    section?: string;
     course?: string;
+    day?: string;
     reason: string;
   }>;
   nightClassCoverage: {
@@ -97,37 +124,57 @@ interface SectionReportData {
   faculty: string;
 }
 
-interface FacultyLoadingSummary {
-  facultyId: string;
-  name: string;
-  type: string;
-  department: string;
-  totalHours: number;
-  sectionCount: number;
-}
-
 const Reports: React.FC = () => {
+  const { term } = useTerm();
   const [selectedTab, setSelectedTab] = useState(0);
   const [loadDistribution, setLoadDistribution] = useState<LoadDistribution[]>([]);
+  const [loadFilters, setLoadFilters] = useState({
+    semester: term.semester,
+    academicYear: term.academicYear,
+  });
+  const [loadSortBy, setLoadSortBy] = useState<LoadSortField>('name');
+  const [loadSortOrder, setLoadSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  const handleLoadSort = (field: LoadSortField) => {
+    if (loadSortBy === field) {
+      setLoadSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setLoadSortBy(field);
+      setLoadSortOrder('asc');
+    }
+  };
   const [complianceReport, setComplianceReport] = useState<ComplianceReport | null>(null);
+  const [complianceFilters, setComplianceFilters] = useState({
+    semester: term.semester,
+    academicYear: term.academicYear,
+    violationType: 'All',
+  });
   const [sectionReportData, setSectionReportData] = useState<SectionReportData[]>([]);
   const [sectionFilters, setSectionFilters] = useState({
-    semester: 'First',
-    academicYear: '2025-2026',
+    semester: term.semester,
+    academicYear: term.academicYear,
     sectionCode: '',
   });
   const [availableSectionCodes, setAvailableSectionCodes] = useState<string[]>([]);
-  const [facultyLoadingSummary, setFacultyLoadingSummary] = useState<FacultyLoadingSummary[]>([]);
-  const [facultyLoadingFilters, setFacultyLoadingFilters] = useState({
-    semester: 'First',
-    academicYear: '2025-2026',
-    facultyId: 'all',
-  });
-  const [facultyOptions, setFacultyOptions] = useState<any[]>([]);
+
+  useEffect(() => {
+    setLoadFilters({ semester: term.semester, academicYear: term.academicYear });
+    setComplianceFilters((prev) => ({
+      ...prev,
+      semester: term.semester,
+      academicYear: term.academicYear,
+    }));
+    setSectionFilters((prev) => ({
+      ...prev,
+      semester: term.semester,
+      academicYear: term.academicYear,
+    }));
+  }, [term.semester, term.academicYear]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [detailsDialogOpen, setDetailsDialogOpen] = useState(false);
-  const [selectedDetails, setSelectedDetails] = useState<any>(null);
+  const [selectedDetails] = useState<any>(null);
+  const [selectedFacultySubjects, setSelectedFacultySubjects] = useState<LoadDistribution | null>(null);
 
   useEffect(() => {
     if (selectedTab === 0) {
@@ -136,10 +183,20 @@ const Reports: React.FC = () => {
       fetchComplianceReport();
     } else if (selectedTab === 2) {
       fetchSectionReport();
-    } else if (selectedTab === 3) {
-      fetchFacultyLoadingSummary();
     }
   }, [selectedTab]);
+
+  useEffect(() => {
+    if (selectedTab === 0) {
+      fetchLoadDistribution();
+    }
+  }, [loadFilters]);
+
+  useEffect(() => {
+    if (selectedTab === 1) {
+      fetchComplianceReport();
+    }
+  }, [complianceFilters.semester, complianceFilters.academicYear]);
 
   useEffect(() => {
     if (selectedTab === 2) {
@@ -147,16 +204,13 @@ const Reports: React.FC = () => {
     }
   }, [sectionFilters]);
 
-  useEffect(() => {
-    if (selectedTab === 3) {
-      fetchFacultyLoadingSummary();
-    }
-  }, [facultyLoadingFilters]);
-
   const fetchLoadDistribution = async () => {
     try {
       setLoading(true);
-      const data = await getLoadDistributionReport();
+      const data = await getLoadDistributionReport({
+        semester: loadFilters.semester || undefined,
+        academicYear: loadFilters.academicYear || undefined,
+      });
       setLoadDistribution(data);
       setError('');
     } catch (err: any) {
@@ -169,7 +223,10 @@ const Reports: React.FC = () => {
   const fetchComplianceReport = async () => {
     try {
       setLoading(true);
-      const data = await getComplianceReport();
+      const data = await getComplianceReport({
+        semester: complianceFilters.semester || undefined,
+        academicYear: complianceFilters.academicYear || undefined,
+      });
       setComplianceReport(data);
       setError('');
     } catch (err: any) {
@@ -182,119 +239,68 @@ const Reports: React.FC = () => {
   const fetchSectionReport = async () => {
     try {
       setLoading(true);
-      const sections = await sectionService.getAllSections({
+      const assignments = await getAssignments({
         semester: sectionFilters.semester,
         academicYear: sectionFilters.academicYear,
-        sectionCode: sectionFilters.sectionCode || undefined,
       });
-      
-      // Flatten sections with multiple time slots into separate rows
-      const reportRows: SectionReportData[] = [];
 
-      sections.forEach((section: any) => {
-        const timeSlots = section.timeSlots && section.timeSlots.length > 0
-          ? section.timeSlots
-          : [{ dayOfWeek: undefined, startTime: '', endTime: '' }];
+      const activeAssignments = (assignments || []).filter(
+        (a: any) => a.status === 'Approved' || a.status === 'Active'
+      );
 
-        timeSlots.forEach((slot: any) => {
-          reportRows.push({
-            subjectCode: section.course?.code || '',
-            description: section.course?.name || '',
-            lecHours: section.lectureHours || 0,
-            labHours: section.laboratoryHours || 0,
-            totalHours: (section.lectureHours || 0) + (section.laboratoryHours || 0),
-            units: section.course?.credits || 0,
-            section: section.sectionCode || '',
-            roomNo: section.room || 'TBA',
-            day: slot.dayOfWeek !== undefined ? getDayName(slot.dayOfWeek) : '',
-            startTime: slot.startTime || '',
-            endTime: slot.endTime || '',
-            faculty: section.faculty ? `${section.faculty.firstName} ${section.faculty.lastName}` : 'Unassigned'
-          });
-        });
-      });
-      
-      setSectionReportData(reportRows);
-
-      // Update available section codes for the filter dropdown
-      const codes = Array.from(new Set(sections.map((s: any) => s.sectionCode))).sort();
+      const codes = Array.from(
+        new Set(
+          activeAssignments
+            .map((a: any) => a.section || a.sectionEntity?.sectionCode || '')
+            .filter(Boolean)
+        )
+      ).sort() as string[];
       setAvailableSectionCodes(codes);
+
+      const filteredAssignments = sectionFilters.sectionCode
+        ? activeAssignments.filter(
+            (a: any) =>
+              (a.section || a.sectionEntity?.sectionCode || '').trim().toUpperCase() ===
+              sectionFilters.sectionCode.trim().toUpperCase()
+          )
+        : activeAssignments;
+
+      const reportRows: SectionReportData[] = filteredAssignments.map((a: any) => {
+        const courseLec = Number(a.course?.lectureHours ?? 0);
+        const courseLab = Number(a.course?.laboratoryHours ?? 0);
+        const assignLec = Number(a.lectureHours ?? 0);
+        const assignLab = Number(a.laboratoryHours ?? 0);
+        const lecHours = courseLec > 0 || courseLab > 0 ? courseLec : assignLec;
+        const labHours = courseLec > 0 || courseLab > 0 ? courseLab : assignLab;
+        const totalHours =
+          lecHours + labHours > 0
+            ? lecHours + labHours
+            : Number(a.course?.contactHours ?? a.contactHours ?? 0);
+
+        return {
+          subjectCode: a.course?.code || '',
+          description: a.course?.name || '',
+          lecHours,
+          labHours,
+          totalHours,
+          units: Number(a.course?.credits ?? a.creditHours ?? 0),
+          section: a.section || a.sectionEntity?.sectionCode || '',
+          roomNo: a.room || a.sectionEntity?.room || 'TBA',
+          day: a.timeSlot?.dayOfWeek !== undefined ? getDayName(a.timeSlot.dayOfWeek) : '',
+          startTime: a.timeSlot?.startTime || '',
+          endTime: a.timeSlot?.endTime || '',
+          faculty: a.faculty
+            ? `${a.faculty.firstName} ${a.faculty.lastName}`
+            : String(a.notes || '').toLowerCase().includes('servicing')
+            ? 'Servicing Subject'
+            : 'Unassigned',
+        };
+      });
+
+      setSectionReportData(reportRows);
       setError('');
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to fetch section report');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Helper to compute total hours for a section based on its schedule
-  const computeSectionHours = (section: any): number => {
-    if (section.timeSlots && Array.isArray(section.timeSlots) && section.timeSlots.length > 0) {
-      const totalMinutes = section.timeSlots.reduce((sum: number, slot: any) => {
-        if (!slot.startTime || !slot.endTime) return sum;
-        const [sh, sm] = slot.startTime.split(':').map(Number);
-        const [eh, em] = slot.endTime.split(':').map(Number);
-        const minutes = (eh * 60 + em) - (sh * 60 + sm);
-        return sum + (minutes > 0 ? minutes : 0);
-      }, 0);
-      return totalMinutes / 60;
-    }
-
-    return Number(section.lectureHours || 0) + Number(section.laboratoryHours || 0);
-  };
-
-  const fetchFacultyLoadingSummary = async () => {
-    try {
-      setLoading(true);
-      const [sections, faculty] = await Promise.all([
-        sectionService.getAllSections({
-          semester: facultyLoadingFilters.semester,
-          academicYear: facultyLoadingFilters.academicYear,
-        }),
-        getFaculty(),
-      ]);
-
-      setFacultyOptions(faculty);
-
-      const summaryMap = new Map<string, FacultyLoadingSummary>();
-
-      sections.forEach((section: any) => {
-        if (!section.faculty) return;
-        if (facultyLoadingFilters.facultyId !== 'all' && section.faculty.id !== facultyLoadingFilters.facultyId) {
-          return;
-        }
-
-        const baseHours = computeSectionHours(section);
-        const facultyMeta = faculty.find((f: any) => f.id === section.faculty.id);
-        const name =
-          facultyMeta?.fullName ||
-          (facultyMeta ? `${facultyMeta.firstName} ${facultyMeta.lastName}`.trim() : section.faculty.fullName);
-
-        const key = section.faculty.id;
-        const existing = summaryMap.get(key);
-
-        if (existing) {
-          existing.totalHours += baseHours;
-          existing.sectionCount += 1;
-        } else {
-          summaryMap.set(key, {
-            facultyId: key,
-            name,
-            type: facultyMeta?.type || 'Regular',
-            department: facultyMeta?.department || '',
-            totalHours: baseHours,
-            sectionCount: 1,
-          });
-        }
-      });
-
-      const summaryArray = Array.from(summaryMap.values()).sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
-      setFacultyLoadingSummary(summaryArray);
-      setError('');
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to fetch faculty loading summary');
     } finally {
       setLoading(false);
     }
@@ -305,16 +311,65 @@ const Reports: React.FC = () => {
     return days[dayOfWeek] || '';
   };
 
-  const handleExportMonitoringSheet = async () => {
+  const handleExportMonitoringSheet = () => {
     try {
-      const blob = await exportMonitoringSheet();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'monitoring-sheet.xlsx');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      const wb = XLSX.utils.book_new();
+      const wsData = [
+        [
+          'Faculty Name',
+          'Type',
+          'Department',
+          'Regular Load (hrs)',
+          'Extra Load (hrs)',
+          'Temporary Substitution (hrs)',
+          'Total Load (hrs)',
+          'Max Load (hrs)',
+          'Sections',
+          'Subjects',
+          'Status',
+        ],
+        ...loadDistribution.map((f) => {
+          const maxLoad = getMaxLoadForType(f.type);
+          const status = getLoadStatus(f.totalLoad, maxLoad).label;
+          const subjectSummary = (f.subjects || [])
+            .map((s) => `${s.courseCode} (${s.section})`)
+            .filter((val, idx, arr) => arr.indexOf(val) === idx)
+            .join('; ');
+          return [
+            f.name,
+            f.type,
+            f.department,
+            f.regularLoad,
+            f.extraLoad,
+            f.temporaryLoad ?? 0,
+            f.totalLoad,
+            maxLoad,
+            f.sections ?? f.assignments,
+            subjectSummary,
+            status,
+          ];
+        }),
+      ];
+
+      const ws = XLSX.utils.aoa_to_sheet(wsData);
+      ws['!cols'] = [
+        { wch: 24 },
+        { wch: 18 },
+        { wch: 36 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 10 },
+        { wch: 40 },
+        { wch: 14 },
+      ];
+
+      XLSX.utils.book_append_sheet(wb, ws, 'Load Distribution');
+      const semLabel = loadFilters.semester || 'All';
+      const ayLabel = loadFilters.academicYear || 'All';
+      XLSX.writeFile(wb, `Monitoring_Sheet_${semLabel}_${ayLabel}.xlsx`);
     } catch (err: any) {
       setError('Failed to export monitoring sheet');
     }
@@ -374,52 +429,11 @@ const Reports: React.FC = () => {
     }
   };
 
-  const handleExportFacultyLoadingSummary = () => {
-    try {
-      const wb = XLSX.utils.book_new();
-
-      const ws_data = [
-        ['Faculty Name', 'Type', 'Department', 'Total Hours', 'No. of Sections'],
-        ...facultyLoadingSummary.map((row) => [
-          row.name ?? '',
-          row.type ?? '',
-          row.department ?? '',
-          row.totalHours ?? 0,
-          row.sectionCount ?? 0,
-        ]),
-      ];
-
-      const ws = XLSX.utils.aoa_to_sheet(ws_data);
-
-      // Attach worksheet to workbook (required so workbook is not empty)
-      XLSX.utils.book_append_sheet(wb, ws, 'Faculty Loading Summary');
-
-      ws['!cols'] = [
-        { wch: 30 }, // Faculty Name
-        { wch: 12 }, // Type
-        { wch: 20 }, // Department
-        { wch: 12 }, // Total Hours
-        { wch: 16 }, // No. of Sections
-      ];
-
-      const today = new Date();
-      const filename = `Faculty_Loading_Summary_${today.getFullYear()}-${(today.getMonth() + 1)
-        .toString()
-        .padStart(2, '0')}-${today.getDate().toString().padStart(2, '0')}.xlsx`;
-
-      XLSX.writeFile(wb, filename);
-    } catch (err: any) {
-      console.error('Failed to export faculty loading summary:', err);
-      const message =
-        err?.message || (typeof err === 'string' ? err : 'Failed to export faculty loading summary');
-      setError(message);
-    }
-  };
-
   const getTypeColor = (type: string) => {
     const colors = {
       Regular: 'primary',
       PartTime: 'secondary',
+      FullTimePartTime: 'info',
       Temporary: 'warning',
       Designee: 'info',
       AdminFaculty: 'warning',
@@ -439,6 +453,7 @@ const Reports: React.FC = () => {
     const limits = {
       Regular: 30, // 21 regular + 9 extra
       PartTime: 12, // 12 regular + 0 extra
+      FullTimePartTime: 24, // 24 regular + 0 extra
       Temporary: 30, // 21 regular + 9 extra
       Designee: 15, // 9 regular + 6 extra
       AdminFaculty: 15, // 0 regular + 15 extra (part-time hours)
@@ -446,12 +461,21 @@ const Reports: React.FC = () => {
     return limits[type as keyof typeof limits] || 0;
   };
 
-  const showViolationDetails = (violations: any[]) => {
-    setSelectedDetails(violations);
-    setDetailsDialogOpen(true);
-  };
+  const renderSectionReport = () => {
+    const uniqueSubjectEntries = Array.from(
+      new Map(
+        sectionReportData.map((row) => [
+          `${row.section.trim().toUpperCase()}::${row.subjectCode.trim().toUpperCase()}`,
+          row,
+        ])
+      ).values()
+    );
+    const totalLecHours = uniqueSubjectEntries.reduce((sum, r) => sum + Number(r.lecHours || 0), 0);
+    const totalLabHours = uniqueSubjectEntries.reduce((sum, r) => sum + Number(r.labHours || 0), 0);
+    const totalCombinedHours = uniqueSubjectEntries.reduce((sum, r) => sum + Number(r.totalHours || 0), 0);
+    const totalUnits = uniqueSubjectEntries.reduce((sum, r) => sum + Number(r.units || 0), 0);
 
-  const renderSectionReport = () => (
+    return (
     <Box>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h5">
@@ -567,7 +591,7 @@ const Reports: React.FC = () => {
                 <ScheduleIcon color="info" sx={{ mr: 2 }} />
                 <Box>
                   <Typography variant="h6">
-                    {sectionReportData.reduce((sum, s) => sum + s.totalHours, 0)}
+                    {totalCombinedHours}
                   </Typography>
                   <Typography variant="body2" color="textSecondary">
                     Total Hours
@@ -621,25 +645,91 @@ const Reports: React.FC = () => {
                 </TableCell>
               </TableRow>
             ))}
+            {sectionReportData.length > 0 && (
+              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableCell colSpan={2}>
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    {sectionFilters.sectionCode
+                      ? `Total (${sectionFilters.sectionCode})`
+                      : 'Total'}
+                  </Typography>
+                </TableCell>
+                <TableCell align="center">
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    {totalLecHours}
+                  </Typography>
+                </TableCell>
+                <TableCell align="center">
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    {totalLabHours}
+                  </Typography>
+                </TableCell>
+                <TableCell align="center">
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    {totalCombinedHours}
+                  </Typography>
+                </TableCell>
+                <TableCell align="center">
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    {totalUnits}
+                  </Typography>
+                </TableCell>
+                <TableCell colSpan={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    {uniqueSubjectEntries.length} unique subject(s)
+                  </Typography>
+                </TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       </TableContainer>
     </Box>
-  );
+    );
+  };
 
   const renderLoadDistributionReport = () => (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={2}>
         <Typography variant="h5">
           Faculty Load Distribution Report
         </Typography>
-        <Button
-          variant="outlined"
-          startIcon={<DownloadIcon />}
-          onClick={handleExportMonitoringSheet}
-        >
-          Export Monitoring Sheet
-        </Button>
+        <Box display="flex" gap={2} flexWrap="wrap" alignItems="center">
+          <FormControl size="small" sx={{ minWidth: 150 }}>
+            <InputLabel>Semester</InputLabel>
+            <Select
+              value={loadFilters.semester}
+              label="Semester"
+              onChange={(e) => setLoadFilters({ ...loadFilters, semester: e.target.value })}
+            >
+              <MenuItem value="">All Semesters</MenuItem>
+              <MenuItem value="First">First Semester</MenuItem>
+              <MenuItem value="Second">Second Semester</MenuItem>
+              <MenuItem value="Summer">Summer</MenuItem>
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 160 }}>
+            <InputLabel>Academic Year</InputLabel>
+            <Select
+              value={loadFilters.academicYear}
+              label="Academic Year"
+              onChange={(e) => setLoadFilters({ ...loadFilters, academicYear: e.target.value })}
+            >
+              <MenuItem value="">All Academic Years</MenuItem>
+              <MenuItem value="2024-2025">2024-2025</MenuItem>
+              <MenuItem value="2025-2026">2025-2026</MenuItem>
+              <MenuItem value="2026-2027">2026-2027</MenuItem>
+              <MenuItem value="2027-2028">2027-2028</MenuItem>
+            </Select>
+          </FormControl>
+          <Button
+            variant="outlined"
+            startIcon={<DownloadIcon />}
+            onClick={handleExportMonitoringSheet}
+          >
+            Export Monitoring Sheet
+          </Button>
+        </Box>
       </Box>
 
       {/* Summary Cards */}
@@ -726,18 +816,124 @@ const Reports: React.FC = () => {
         <Table>
           <TableHead>
             <TableRow>
-              <TableCell>Faculty Name</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell>Department</TableCell>
-              <TableCell>Regular Load</TableCell>
-              <TableCell>Extra Load</TableCell>
-              <TableCell>Total Load</TableCell>
-              <TableCell>Assignments</TableCell>
-              <TableCell>Status</TableCell>
+              <TableCell sortDirection={loadSortBy === 'name' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'name'}
+                  direction={loadSortBy === 'name' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('name')}
+                >
+                  Faculty Name
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'type' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'type'}
+                  direction={loadSortBy === 'type' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('type')}
+                >
+                  Type
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'department' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'department'}
+                  direction={loadSortBy === 'department' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('department')}
+                >
+                  Department
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'regularLoad' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'regularLoad'}
+                  direction={loadSortBy === 'regularLoad' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('regularLoad')}
+                >
+                  Regular Load
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'extraLoad' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'extraLoad'}
+                  direction={loadSortBy === 'extraLoad' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('extraLoad')}
+                >
+                  Extra Load
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'temporaryLoad' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'temporaryLoad'}
+                  direction={loadSortBy === 'temporaryLoad' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('temporaryLoad')}
+                >
+                  Temporary Substitution
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'totalLoad' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'totalLoad'}
+                  direction={loadSortBy === 'totalLoad' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('totalLoad')}
+                >
+                  Total Load
+                </TableSortLabel>
+              </TableCell>
+              <TableCell sortDirection={loadSortBy === 'sections' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'sections'}
+                  direction={loadSortBy === 'sections' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('sections')}
+                >
+                  Sections
+                </TableSortLabel>
+              </TableCell>
+              <TableCell>Subjects to Teach</TableCell>
+              <TableCell sortDirection={loadSortBy === 'status' ? loadSortOrder : false}>
+                <TableSortLabel
+                  active={loadSortBy === 'status'}
+                  direction={loadSortBy === 'status' ? loadSortOrder : 'asc'}
+                  onClick={() => handleLoadSort('status')}
+                >
+                  Status
+                </TableSortLabel>
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {loadDistribution.map((faculty) => {
+            {[...loadDistribution]
+              .sort((a, b) => {
+                const dir = loadSortOrder === 'asc' ? 1 : -1;
+                switch (loadSortBy) {
+                  case 'name':
+                    return a.name.localeCompare(b.name) * dir;
+                  case 'type':
+                    return a.type.localeCompare(b.type) * dir;
+                  case 'department':
+                    return (a.department || '').localeCompare(b.department || '') * dir;
+                  case 'regularLoad':
+                    return (a.regularLoad - b.regularLoad) * dir;
+                  case 'extraLoad':
+                    return (a.extraLoad - b.extraLoad) * dir;
+                  case 'temporaryLoad':
+                    return ((a.temporaryLoad ?? 0) - (b.temporaryLoad ?? 0)) * dir;
+                  case 'totalLoad':
+                    return (a.totalLoad - b.totalLoad) * dir;
+                  case 'sections':
+                    return ((a.sections ?? a.assignments ?? 0) - (b.sections ?? b.assignments ?? 0)) * dir;
+                  case 'status': {
+                    const maxA = getMaxLoadForType(a.type);
+                    const maxB = getMaxLoadForType(b.type);
+                    const pctA = maxA > 0 ? a.totalLoad / maxA : 0;
+                    const pctB = maxB > 0 ? b.totalLoad / maxB : 0;
+                    if (pctA !== pctB) return (pctA - pctB) * dir;
+                    return (a.totalLoad - b.totalLoad) * dir;
+                  }
+                  default:
+                    return 0;
+                }
+              })
+              .map((faculty) => {
               const maxLoad = getMaxLoadForType(faculty.type);
               const loadStatus = getLoadStatus(faculty.totalLoad, maxLoad);
               
@@ -758,12 +954,43 @@ const Reports: React.FC = () => {
                   <TableCell>{faculty.department}</TableCell>
                   <TableCell>{faculty.regularLoad} hrs</TableCell>
                   <TableCell>{faculty.extraLoad} hrs</TableCell>
+                  <TableCell>{faculty.temporaryLoad ?? 0} hrs</TableCell>
                   <TableCell>
                     <Typography variant="body2" fontWeight="medium">
                       {faculty.totalLoad}/{maxLoad} hrs
                     </Typography>
                   </TableCell>
-                  <TableCell>{faculty.assignments}</TableCell>
+                  <TableCell>{faculty.sections ?? faculty.assignments}</TableCell>
+                  <TableCell>
+                    {faculty.subjects && faculty.subjects.length > 0 ? (
+                      <Box display="flex" gap={0.5} flexWrap="wrap" alignItems="center">
+                        {Array.from(
+                          new Set(faculty.subjects.map((s) => `${s.courseCode} (${s.section})`))
+                        )
+                          .slice(0, 3)
+                          .map((label) => (
+                            <Chip
+                              key={label}
+                              label={label}
+                              size="small"
+                              variant="outlined"
+                              onClick={() => setSelectedFacultySubjects(faculty)}
+                            />
+                          ))}
+                        <Button
+                          size="small"
+                          onClick={() => setSelectedFacultySubjects(faculty)}
+                          sx={{ minWidth: 'auto', px: 0.75, fontSize: '0.75rem' }}
+                        >
+                          Details
+                        </Button>
+                      </Box>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        No subjects
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Chip
                       label={loadStatus.label}
@@ -780,238 +1007,208 @@ const Reports: React.FC = () => {
     </Box>
   );
 
-  const renderFacultyLoadingSummary = () => (
-    <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <Typography variant="h5">
-          Faculty Loading Summary
-        </Typography>
-        <Button
-          variant="outlined"
-          startIcon={<DownloadIcon />}
-          onClick={handleExportFacultyLoadingSummary}
-          disabled={facultyLoadingSummary.length === 0}
-        >
-          Export to Excel
-        </Button>
-      </Box>
+  const renderComplianceReport = () => {
+    const violations = complianceReport?.violations || [];
+    const filteredViolations =
+      complianceFilters.violationType === 'All'
+        ? violations
+        : violations.filter((v) => v.type === complianceFilters.violationType);
 
-      {/* Filters */}
-      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 3 }}>
-        <FormControl size="small" sx={{ minWidth: 160 }}>
-          <InputLabel>Semester</InputLabel>
-          <Select
-            value={facultyLoadingFilters.semester}
-            label="Semester"
-            onChange={(e) =>
-              setFacultyLoadingFilters({ ...facultyLoadingFilters, semester: e.target.value })
-            }
-          >
-            <MenuItem value="First">First Semester</MenuItem>
-            <MenuItem value="Second">Second Semester</MenuItem>
-          </Select>
-        </FormControl>
+    const singleClassCount = violations.filter((v) => v.type === 'Single Class in a Day').length;
+    const excessiveBreakCount = violations.filter((v) => v.type === 'Break Exceeds 3 Hours').length;
+    const overloadedCount = violations.filter((v) => v.type === 'Overloaded Faculty').length;
 
-        <FormControl size="small" sx={{ minWidth: 160 }}>
-          <InputLabel>Academic Year</InputLabel>
-          <Select
-            value={facultyLoadingFilters.academicYear}
-            label="Academic Year"
-            onChange={(e) =>
-              setFacultyLoadingFilters({ ...facultyLoadingFilters, academicYear: e.target.value })
-            }
-          >
-            <MenuItem value="2024-2025">2024-2025</MenuItem>
-            <MenuItem value="2025-2026">2025-2026</MenuItem>
-            <MenuItem value="2026-2027">2026-2027</MenuItem>
-          </Select>
-        </FormControl>
+    return (
+      <Box>
+        <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={2}>
+          <Box>
+            <Typography variant="h5">
+              Compliance & Schedule Rule Checker
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Checks approved/active assignments for single-class days per section, section breaks over 3 hours, and faculty load limits.
+            </Typography>
+          </Box>
+          <Box display="flex" gap={1.5} flexWrap="wrap">
+            <FormControl size="small" sx={{ minWidth: 150 }}>
+              <InputLabel>Semester</InputLabel>
+              <Select
+                value={complianceFilters.semester}
+                label="Semester"
+                onChange={(e) =>
+                  setComplianceFilters({ ...complianceFilters, semester: e.target.value })
+                }
+              >
+                <MenuItem value="">All Semesters</MenuItem>
+                <MenuItem value="First">First Semester</MenuItem>
+                <MenuItem value="Second">Second Semester</MenuItem>
+                <MenuItem value="Summer">Summer</MenuItem>
+              </Select>
+            </FormControl>
+            <FormControl size="small" sx={{ minWidth: 160 }}>
+              <InputLabel>Academic Year</InputLabel>
+              <Select
+                value={complianceFilters.academicYear}
+                label="Academic Year"
+                onChange={(e) =>
+                  setComplianceFilters({ ...complianceFilters, academicYear: e.target.value })
+                }
+              >
+                <MenuItem value="">All Academic Years</MenuItem>
+                <MenuItem value="2024-2025">2024-2025</MenuItem>
+                <MenuItem value="2025-2026">2025-2026</MenuItem>
+                <MenuItem value="2026-2027">2026-2027</MenuItem>
+                <MenuItem value="2027-2028">2027-2028</MenuItem>
+              </Select>
+            </FormControl>
+            <FormControl size="small" sx={{ minWidth: 195 }}>
+              <InputLabel>Rule Filter</InputLabel>
+              <Select
+                value={complianceFilters.violationType}
+                label="Rule Filter"
+                onChange={(e) =>
+                  setComplianceFilters({ ...complianceFilters, violationType: e.target.value })
+                }
+              >
+                <MenuItem value="All">All Violations ({violations.length})</MenuItem>
+                <MenuItem value="Single Class in a Day">
+                  1 Class / Day ({singleClassCount})
+                </MenuItem>
+                <MenuItem value="Break Exceeds 3 Hours">
+                  Break &gt; 3 Hours ({excessiveBreakCount})
+                </MenuItem>
+                <MenuItem value="Overloaded Faculty">
+                  Overloaded Faculty ({overloadedCount})
+                </MenuItem>
+              </Select>
+            </FormControl>
+          </Box>
+        </Box>
 
-        <FormControl size="small" sx={{ minWidth: 200 }}>
-          <InputLabel>Faculty</InputLabel>
-          <Select
-            value={facultyLoadingFilters.facultyId}
-            label="Faculty"
-            onChange={(e) =>
-              setFacultyLoadingFilters({ ...facultyLoadingFilters, facultyId: e.target.value })
-            }
-          >
-            <MenuItem value="all">All Faculty</MenuItem>
-            {facultyOptions.map((f: any) => (
-              <MenuItem key={f.id} value={f.id}>
-                {f.fullName || `${f.firstName} ${f.lastName}`}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-      </Box>
-
-      {/* Summary Cards */}
-      <Grid container spacing={3} sx={{ mb: 3 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card>
-            <CardContent>
-              <Box display="flex" alignItems="center">
-                <PeopleIcon color="primary" sx={{ mr: 2 }} />
-                <Box>
-                  <Typography variant="h6">{facultyLoadingSummary.length}</Typography>
-                  <Typography variant="body2" color="textSecondary">
-                    Faculty with Load
-                  </Typography>
-                </Box>
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card>
-            <CardContent>
-              <Box display="flex" alignItems="center">
-                <ScheduleIcon color="success" sx={{ mr: 2 }} />
-                <Box>
-                  <Typography variant="h6">
-                    {facultyLoadingSummary.reduce((sum, f) => sum + f.totalHours, 0)}
-                  </Typography>
-                  <Typography variant="body2" color="textSecondary">
-                    Total Hours
-                  </Typography>
-                </Box>
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      {/* Summary Table */}
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Faculty Name</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell>Department</TableCell>
-              <TableCell align="center">Total Hours</TableCell>
-              <TableCell align="center">No. of Sections</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {facultyLoadingSummary.map((row) => (
-              <TableRow key={row.facultyId}>
-                <TableCell>{row.name}</TableCell>
-                <TableCell>{row.type}</TableCell>
-                <TableCell>{row.department}</TableCell>
-                <TableCell align="center">{row.totalHours}</TableCell>
-                <TableCell align="center">{row.sectionCount}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
-    </Box>
-  );
-
-  const renderComplianceReport = () => (
-    <Box>
-      <Typography variant="h5" gutterBottom>
-        Compliance Monitoring Report
-      </Typography>
-
-      {complianceReport && (
-        <>
-          {/* Compliance Summary */}
-          <Grid container spacing={3} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={4}>
-              <Card>
-                <CardContent>
-                  <Box display="flex" alignItems="center">
-                    {complianceReport.violations.length === 0 ? (
-                      <CheckIcon color="success" sx={{ mr: 2 }} />
-                    ) : (
-                      <ErrorIcon color="error" sx={{ mr: 2 }} />
-                    )}
-                    <Box>
-                      <Typography variant="h6">
-                        {complianceReport.violations.length}
-                      </Typography>
-                      <Typography variant="body2" color="textSecondary">
-                        Policy Violations
-                      </Typography>
+        {complianceReport && (
+          <>
+            {/* Compliance Summary */}
+            <Grid container spacing={2.5} sx={{ mb: 3 }}>
+              <Grid item xs={12} sm={6} md={3}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      {violations.length === 0 ? (
+                        <CheckIcon color="success" sx={{ mr: 2 }} />
+                      ) : (
+                        <ErrorIcon color="error" sx={{ mr: 2 }} />
+                      )}
+                      <Box>
+                        <Typography variant="h6">{violations.length}</Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Total Violations
+                        </Typography>
+                      </Box>
                     </Box>
-                  </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+
+              <Grid item xs={12} sm={6} md={3}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      <WarningIcon color={singleClassCount > 0 ? 'warning' : 'success'} sx={{ mr: 2 }} />
+                      <Box>
+                        <Typography variant="h6">{singleClassCount}</Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          1 Class in a Day
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+
+              <Grid item xs={12} sm={6} md={3}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      <ScheduleIcon color={excessiveBreakCount > 0 ? 'error' : 'success'} sx={{ mr: 2 }} />
+                      <Box>
+                        <Typography variant="h6">{excessiveBreakCount}</Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Break &gt; 3 Hours
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+
+              <Grid item xs={12} sm={6} md={3}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      <NightIcon color="info" sx={{ mr: 2 }} />
+                      <Box>
+                        <Typography variant="h6">
+                          {complianceReport.nightClassCoverage.percentage}%
+                        </Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Night Class Coverage
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+            </Grid>
+
+            {/* Violations List */}
+            {filteredViolations.length > 0 ? (
+              <Card sx={{ mb: 3 }}>
+                <CardContent>
+                  <Typography variant="h6" gutterBottom>
+                    Policy Violations Detected ({filteredViolations.length})
+                  </Typography>
+                  <List>
+                    {filteredViolations.map((violation, index) => (
+                      <React.Fragment key={index}>
+                        <ListItem>
+                          <ListItemIcon>
+                            <ErrorIcon color="error" />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary={
+                              <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
+                                <Chip label={violation.type} size="small" color="error" variant="outlined" />
+                                {violation.faculty && (
+                                  <Typography variant="subtitle2" fontWeight={600}>
+                                    {violation.faculty}
+                                  </Typography>
+                                )}
+                                {violation.section && !violation.faculty && (
+                                  <Typography variant="subtitle2" fontWeight={600}>
+                                    Section {violation.section}
+                                  </Typography>
+                                )}
+                                {violation.course && (
+                                  <Typography variant="caption" color="text.secondary">
+                                    • {violation.course}
+                                  </Typography>
+                                )}
+                              </Box>
+                            }
+                            secondary={violation.reason}
+                          />
+                        </ListItem>
+                        {index < filteredViolations.length - 1 && <Divider />}
+                      </React.Fragment>
+                    ))}
+                  </List>
                 </CardContent>
               </Card>
-            </Grid>
-            
-            <Grid item xs={12} sm={6} md={4}>
-              <Card>
-                <CardContent>
-                  <Box display="flex" alignItems="center">
-                    <NightIcon color="info" sx={{ mr: 2 }} />
-                    <Box>
-                      <Typography variant="h6">
-                        {complianceReport.nightClassCoverage.percentage}%
-                      </Typography>
-                      <Typography variant="body2" color="textSecondary">
-                        Night Class Coverage
-                      </Typography>
-                    </Box>
-                  </Box>
-                </CardContent>
-              </Card>
-            </Grid>
-            
-            <Grid item xs={12} sm={6} md={4}>
-              <Card>
-                <CardContent>
-                  <Box display="flex" alignItems="center">
-                    <ScheduleIcon color="warning" sx={{ mr: 2 }} />
-                    <Box>
-                      <Typography variant="h6">
-                        {complianceReport.nightClassCoverage.uncovered.length}
-                      </Typography>
-                      <Typography variant="body2" color="textSecondary">
-                        Uncovered Night Classes
-                      </Typography>
-                    </Box>
-                  </Box>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-
-          {/* Violations List */}
-          {complianceReport.violations.length > 0 && (
-            <Card sx={{ mb: 3 }}>
-              <CardContent>
-                <Typography variant="h6" gutterBottom>
-                  Policy Violations Detected
-                </Typography>
-                <List>
-                  {complianceReport.violations.map((violation, index) => (
-                    <React.Fragment key={index}>
-                      <ListItem>
-                        <ListItemIcon>
-                          <ErrorIcon color="error" />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary={violation.type}
-                          secondary={
-                            <>
-                              {violation.faculty && `Faculty: ${violation.faculty}`}
-                              {violation.course && ` | Course: ${violation.course}`}
-                              <br />
-                              {violation.reason}
-                            </>
-                          }
-                        />
-                      </ListItem>
-                      {index < complianceReport.violations.length - 1 && <Divider />}
-                    </React.Fragment>
-                  ))}
-                </List>
-              </CardContent>
-            </Card>
-          )}
+            ) : (
+              <Alert severity="success" sx={{ mb: 3 }}>
+                No policy violations detected for the selected filter!
+              </Alert>
+            )}
 
           {/* Night Class Coverage */}
           <Card>
@@ -1067,7 +1264,8 @@ const Reports: React.FC = () => {
         </>
       )}
     </Box>
-  );
+    );
+  };
 
   if (loading) {
     return (
@@ -1090,18 +1288,16 @@ const Reports: React.FC = () => {
       )}
 
       <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
-        <Tabs value={selectedTab} onChange={(e, newValue) => setSelectedTab(newValue)}>
+        <Tabs value={selectedTab} onChange={(_, newValue) => setSelectedTab(newValue)}>
           <Tab label="Load Distribution" />
-          <Tab label="Compliance Report" />
+          <Tab label="Compliance & Rule Checker" />
           <Tab label="Section Report" />
-          <Tab label="Faculty Loading Summary" />
         </Tabs>
       </Box>
 
       {selectedTab === 0 && renderLoadDistributionReport()}
       {selectedTab === 1 && renderComplianceReport()}
       {selectedTab === 2 && renderSectionReport()}
-      {selectedTab === 3 && renderFacultyLoadingSummary()}
 
       {/* Details Dialog */}
       <Dialog open={detailsDialogOpen} onClose={() => setDetailsDialogOpen(false)} maxWidth="md" fullWidth>
@@ -1122,6 +1318,70 @@ const Reports: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDetailsDialogOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Faculty Teaching Subjects Dialog */}
+      <Dialog
+        open={Boolean(selectedFacultySubjects)}
+        onClose={() => setSelectedFacultySubjects(null)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>
+          Subjects to Teach — {selectedFacultySubjects?.name}
+        </DialogTitle>
+        <DialogContent>
+          {selectedFacultySubjects && (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                {selectedFacultySubjects.type} • Regular: {selectedFacultySubjects.regularLoad}h | Extra:{' '}
+                {selectedFacultySubjects.extraLoad}h | Temp. Sub: {selectedFacultySubjects.temporaryLoad ?? 0}h
+              </Typography>
+              <TableContainer component={Paper} variant="outlined">
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Subject</TableCell>
+                      <TableCell>Section</TableCell>
+                      <TableCell>Schedule</TableCell>
+                      <TableCell>Room</TableCell>
+                      <TableCell>Load Type</TableCell>
+                      <TableCell align="center">Hours</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(selectedFacultySubjects.subjects || []).map((subj, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600}>
+                            {subj.courseCode}
+                          </Typography>
+                          {subj.courseName && (
+                            <Typography variant="caption" color="text.secondary">
+                              {subj.courseName}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell>{subj.section}</TableCell>
+                        <TableCell>
+                          {subj.day} {subj.time}
+                        </TableCell>
+                        <TableCell>{subj.room}</TableCell>
+                        <TableCell>
+                          <Chip label={subj.loadType} size="small" variant="outlined" />
+                        </TableCell>
+                        <TableCell align="center">{subj.hours}h</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSelectedFacultySubjects(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Box>

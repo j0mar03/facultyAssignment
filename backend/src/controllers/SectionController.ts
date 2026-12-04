@@ -34,6 +34,8 @@ export class SectionController {
       let query = this.sectionRepo.createQueryBuilder('section')
         .leftJoinAndSelect('section.course', 'course')
         .leftJoinAndSelect('section.faculty', 'faculty')
+        .leftJoinAndSelect('section.assignments', 'assignments')
+        .leftJoinAndSelect('assignments.faculty', 'assignmentFaculty')
         .where('section.isActive = :isActive', { isActive: true });
 
       if (semester) {
@@ -80,7 +82,45 @@ export class SectionController {
           )
         : sectionsWithConflicts;
 
-      res.json(visibleSections);
+      const syncedSections = visibleSections
+        .filter(
+          (section) =>
+            (section.assignments && section.assignments.length > 0) ||
+            (Array.isArray(section.timeSlots) && section.timeSlots.length > 0) ||
+            (section.enrolledStudents || 0) > 0
+        )
+        .map((section) => {
+        if (!section.assignments || section.assignments.length === 0) {
+          return section;
+        }
+        const uniqueSlots: Array<{ dayOfWeek: number; startTime: string; endTime: string }> = [];
+        for (const a of section.assignments) {
+          if (!a.timeSlot) continue;
+          const exists = uniqueSlots.some(
+            (s) =>
+              s.dayOfWeek === a.timeSlot.dayOfWeek &&
+              s.startTime === a.timeSlot.startTime &&
+              s.endTime === a.timeSlot.endTime
+          );
+          if (!exists) {
+            uniqueSlots.push(a.timeSlot);
+          }
+        }
+        const approvedWithFaculty = section.assignments.find(
+          (a) => a.faculty && (a.status === 'Approved' || a.status === 'Active')
+        );
+        const assignmentRoom = section.assignments.find((a) => a.room)?.room;
+        return {
+          ...section,
+          timeSlots: uniqueSlots.length > 0 ? uniqueSlots : section.timeSlots,
+          room: assignmentRoom || section.room,
+          faculty: approvedWithFaculty ? approvedWithFaculty.faculty : undefined,
+          facultyId: approvedWithFaculty ? approvedWithFaculty.facultyId : undefined,
+          status: approvedWithFaculty ? 'Assigned' : 'Planning',
+        };
+      });
+
+      res.json(syncedSections);
     } catch (error) {
       console.error('Get sections error:', error);
       res.status(500).json({ error: 'Failed to fetch sections' });
@@ -571,15 +611,21 @@ export class SectionController {
 
       const sections = await this.sectionRepo.find({
         where: whereClause,
-        relations: ['course', 'faculty']
+        relations: ['course', 'faculty', 'assignments']
       });
+      const activeSections = sections.filter(
+        (section) =>
+          (section.assignments && section.assignments.length > 0) ||
+          (Array.isArray(section.timeSlots) && section.timeSlots.length > 0) ||
+          (section.enrolledStudents || 0) > 0
+      );
       const visibleSections = isScopedChair(currentUser)
-        ? sections.filter(section =>
+        ? activeSections.filter(section =>
             canAccessDepartment(currentUser, section.course?.department) ||
             canAccessProgram(currentUser, section.course?.program) ||
             canAccessProgram(currentUser, section.sectionCode)
           )
-        : sections;
+        : activeSections;
 
       const totalSections = visibleSections.length;
       const assignedSections = visibleSections.filter(s => s.facultyId).length;

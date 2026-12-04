@@ -111,6 +111,16 @@ export const updateAssignment = async (id: string, data: any) => {
   return response.data;
 };
 
+export const deleteAssignment = async (id: string) => {
+  const response = await api.delete(`/assignments/${id}`);
+  return response.data;
+};
+
+export const generateProposedAssignments = async (data: { semester: string; academicYear: string; program?: string }) => {
+  const response = await api.post('/assignments/generate-proposed', data);
+  return response.data;
+};
+
 // Schedule API
 export const generateSchedule = async (data: any) => {
   const response = await api.post('/schedule/generate', data);
@@ -134,14 +144,19 @@ export const checkScheduleConflicts = async (params?: any) => {
 };
 
 // Dashboard API
-export const fetchDashboardData = async () => {
-  const response = await api.get('/reports/dashboard');
+export const fetchDashboardData = async (params?: { semester?: string; academicYear?: string }) => {
+  const response = await api.get('/reports/dashboard', { params });
   return response.data;
 };
 
 // Section API
 export const getSections = async () => {
   const response = await api.get('/sections');
+  return response.data;
+};
+
+export const getRooms = async () => {
+  const response = await api.get('/rooms');
   return response.data;
 };
 
@@ -171,13 +186,13 @@ export const getSectionsOverview = async () => {
 };
 
 // Reports API
-export const getLoadDistributionReport = async () => {
-  const response = await api.get('/reports/load-distribution');
+export const getLoadDistributionReport = async (params?: { semester?: string; academicYear?: string }) => {
+  const response = await api.get('/reports/load-distribution', { params });
   return response.data;
 };
 
-export const getComplianceReport = async () => {
-  const response = await api.get('/reports/compliance');
+export const getComplianceReport = async (params?: { semester?: string; academicYear?: string }) => {
+  const response = await api.get('/reports/compliance', { params });
   return response.data;
 };
 
@@ -185,6 +200,27 @@ export const exportMonitoringSheet = async () => {
   const response = await api.get('/reports/export/monitoring-sheet', {
     responseType: 'blob',
   });
+  return response.data;
+};
+
+// User Management API (Admin)
+export const getUsers = async () => {
+  const response = await api.get('/users');
+  return response.data;
+};
+
+export const createUser = async (data: any) => {
+  const response = await api.post('/users', data);
+  return response.data;
+};
+
+export const updateUser = async (id: string, data: any) => {
+  const response = await api.put(`/users/${id}`, data);
+  return response.data;
+};
+
+export const deleteUser = async (id: string) => {
+  const response = await api.delete(`/users/${id}`);
   return response.data;
 };
 

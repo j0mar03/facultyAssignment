@@ -9,12 +9,12 @@ export class Assignment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @ManyToOne(() => Faculty, faculty => faculty.assignments)
+  @ManyToOne(() => Faculty, faculty => faculty.assignments, { nullable: true })
   @JoinColumn({ name: 'facultyId' })
-  faculty!: Faculty;
+  faculty?: Faculty | null;
 
-  @Column()
-  facultyId!: string;
+  @Column({ nullable: true })
+  facultyId?: string | null;
 
   @ManyToOne(() => Course, course => course.assignments)
   @JoinColumn({ name: 'courseId' })

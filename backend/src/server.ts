@@ -11,6 +11,8 @@ import reportRoutes from './routes/report.routes';
 import authRoutes from './routes/auth.routes';
 import sectionRoutes from './routes/section.routes';
 import roomRoutes from './routes/room.routes';
+import userRoutes from './routes/user.routes';
+import integrationRoutes from './routes/integration.routes';
 import { errorHandler } from './middleware/errorHandler';
 import { authMiddleware } from './middleware/auth';
 
@@ -33,6 +35,8 @@ app.use('/api/schedule', authMiddleware, scheduleRoutes);
 app.use('/api/reports', authMiddleware, reportRoutes);
 app.use('/api/sections', authMiddleware, sectionRoutes);
 app.use('/api/rooms', authMiddleware, roomRoutes);
+app.use('/api/users', authMiddleware, userRoutes);
+app.use('/api/integrations', integrationRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

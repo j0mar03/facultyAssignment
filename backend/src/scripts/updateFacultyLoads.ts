@@ -25,6 +25,7 @@ async function updateFacultyLoads() {
 
     for (const assignment of assignments) {
       const facultyId = assignment.facultyId;
+      if (!facultyId) continue;
       const courseId = assignment.courseId;
       
       if (!facultyCourseMap.has(facultyId)) {
@@ -48,7 +49,7 @@ async function updateFacultyLoads() {
           load.extraLoad += creditHours;
         }
         
-        console.log(`Faculty ${assignment.faculty.fullName} - Course ${assignment.course.code}: ${creditHours} credits (${assignment.type})`);
+        console.log(`Faculty ${assignment.faculty?.fullName || 'Unassigned'} - Course ${assignment.course.code}: ${creditHours} credits (${assignment.type})`);
       }
     }
 

@@ -91,13 +91,16 @@ interface SectionCalendarProps {
   onSectionClick?: (section: Section) => void;
   onSectionAssign?: (section: Section) => void;
   onSectionUpdate?: () => void;
+  readOnly?: boolean;
+  showSummary?: boolean;
 }
 
 const SectionCalendar: React.FC<SectionCalendarProps> = ({
   sections,
   onSectionClick,
-  onSectionAssign,
-  onSectionUpdate
+  onSectionUpdate,
+  readOnly = false,
+  showSummary = true
 }) => {
   const theme = useTheme();
   const [selectedSection, setSelectedSection] = useState<Section | null>(null);
@@ -183,27 +186,6 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
     
     const startMinutes = timeToMinutes(timeSlot.startTime);
     return Math.floor(startMinutes / 60);
-  };
-
-  // Calculate section width based on duration
-  const getSectionWidth = (section: Section, dayOfWeek: number): number => {
-    if (!section.timeSlots) return 80;
-    
-    const timeSlot = section.timeSlots.find(slot => slot.dayOfWeek === dayOfWeek);
-    if (!timeSlot) return 80;
-    
-    const duration = timeToMinutes(timeSlot.endTime) - timeToMinutes(timeSlot.startTime);
-    const hours = Math.ceil(duration / 60);
-    return hours * 80; // 80px per hour column
-  };
-
-  // Get section position offset
-  const getSectionLeft = (section: Section, dayOfWeek: number): number => {
-    const startHour = getSectionStartHour(section, dayOfWeek);
-    if (startHour === -1) return 0;
-    
-    const hourIndex = timeSlots.findIndex(slot => slot.hour === startHour);
-    return hourIndex * 80;
   };
 
   // Get section color based on status and assignment
@@ -510,18 +492,20 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
     const [{ isDragging }, drag] = useDrag(() => ({
       type: ItemTypes.SECTION,
       item: { id: section.id, section },
+      canDrag: () => !readOnly,
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
-    }), [section]);
+    }), [section, readOnly]);
 
     const handleSectionRightClick = (e: React.MouseEvent) => {
+      if (readOnly) return;
       e.preventDefault();
       handleEditTime(section);
     };
 
     return (
-      <div ref={drag}>
+      <div ref={readOnly ? undefined : drag}>
         <Tooltip
           title={
             <Box>
@@ -533,7 +517,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
               <Typography variant="body2">Time: {timeSlot?.startTime} - {timeSlot?.endTime}</Typography>
               <Typography variant="body2">Students: {section.enrolledStudents}/{section.maxStudents}</Typography>
               <Typography variant="caption" sx={{ fontStyle: 'italic', mt: 1, display: 'block' }}>
-                Drag to reschedule • Right-click to edit time
+                {readOnly ? 'Click to view details' : 'Drag to reschedule • Right-click to edit time'}
               </Typography>
             </Box>
           }
@@ -546,7 +530,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
               width: width - 8,
               height: 'calc(100% - 8px)',
               ...colors,
-              cursor: isDragging ? 'grabbing' : 'grab',
+              cursor: readOnly ? 'pointer' : isDragging ? 'grabbing' : 'grab',
               zIndex: isDragging ? 10 : 1,
               opacity: isDragging ? 0.5 : 1,
               '&:hover': {
@@ -566,7 +550,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
                 <Typography variant="subtitle2" fontWeight="bold" sx={{ fontSize: '0.75rem', lineHeight: 1.2 }}>
                   {section.course.code}
                 </Typography>
-                <DragIcon sx={{ fontSize: 12, opacity: 0.7 }} />
+                {!readOnly && <DragIcon sx={{ fontSize: 12, opacity: 0.7 }} />}
               </Box>
               
               <Typography variant="caption" sx={{ fontSize: '0.65rem', lineHeight: 1.1 }}>
@@ -609,7 +593,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
     hour: number;
     children?: React.ReactNode;
   }> = ({ day, hour, children }) => {
-    const [{ isOver, canDrop, draggedItem }, drop] = useDrop(() => ({
+    const [{ isOver, draggedItem }, drop] = useDrop(() => ({
       accept: [ItemTypes.SECTION, ItemTypes.FACULTY],
       drop: (item: any) => {
         if (item.faculty) {
@@ -639,8 +623,8 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
     const existingSection = getSectionAtTimeSlot();
     
     // Determine drop validity
-    const canDropFaculty = draggedItem?.faculty && existingSection && !existingSection.faculty;
-    const canDropSection = draggedItem?.section && !existingSection;
+    const canDropFaculty = !readOnly && draggedItem?.faculty && existingSection && !existingSection.faculty;
+    const canDropSection = !readOnly && draggedItem?.section && !existingSection;
     const actualCanDrop = canDropFaculty || canDropSection;
     
     const isHighlighted = isOver && actualCanDrop;
@@ -746,7 +730,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
             <MenuItem value="all">
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography variant="body2" fontWeight="bold">All Sections</Typography>
-                <Chip size="small" label={`${sections.length} total`} color="primary" />
+                <Chip size="small" label={`${uniqueSectionCodes.length} total`} color="primary" />
               </Box>
             </MenuItem>
             {uniqueSectionCodes.map(sectionCode => {
@@ -759,7 +743,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
                     <Typography variant="caption" color="text.secondary">
                       ({courseCodes.join(', ')})
                     </Typography>
-                    <Chip size="small" label={sectionsWithThisCode.length} />
+                    <Chip size="small" label={`${sectionsWithThisCode.length} classes`} />
                   </Box>
                 </MenuItem>
               );
@@ -784,7 +768,7 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
       </Box>
 
       {/* Section Summary Card (when filtered) */}
-      {sectionFilter !== 'all' && filteredSections.length > 0 && (
+      {showSummary && sectionFilter !== 'all' && filteredSections.length > 0 && (
         <Card sx={{ mb: 3, backgroundColor: theme.palette.background.paper, border: `1px solid ${theme.palette.primary.main}` }}>
           <CardContent sx={{ py: 2 }}>
             <Typography variant="h6" gutterBottom>
@@ -1099,14 +1083,16 @@ const SectionCalendar: React.FC<SectionCalendarProps> = ({
             
             <DialogActions>
               <Button onClick={() => setDialogOpen(false)}>Close</Button>
-              {!selectedSection.faculty ? (
-                <Button variant="contained" onClick={() => handleAssignClick(selectedSection)} startIcon={<SchoolIcon />}>
-                  Assign Faculty
-                </Button>
-              ) : (
-                <Button variant="outlined" color="warning" onClick={handleUnassignFaculty} disabled={loading}>
-                  {loading ? <CircularProgress size={20} /> : 'Unassign Faculty'}
-                </Button>
+              {!readOnly && (
+                !selectedSection.faculty ? (
+                  <Button variant="contained" onClick={() => handleAssignClick(selectedSection)} startIcon={<SchoolIcon />}>
+                    Assign Faculty
+                  </Button>
+                ) : (
+                  <Button variant="outlined" color="warning" onClick={handleUnassignFaculty} disabled={loading}>
+                    {loading ? <CircularProgress size={20} /> : 'Unassign Faculty'}
+                  </Button>
+                )
               )}
             </DialogActions>
           </>

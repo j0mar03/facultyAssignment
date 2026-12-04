@@ -23,8 +23,6 @@ import {
   IconButton,
   Alert,
   CircularProgress,
-  FormControlLabel,
-  Switch,
   InputAdornment,
   Tabs,
   Tab,
@@ -41,6 +39,8 @@ import {
 import { useForm, Controller, useWatch } from 'react-hook-form';
 import { useAppSelector } from '../hooks/redux';
 import { courseService, type DiplomaProgramCatalogItem } from '../services/courseService';
+
+import { useTerm } from '../context/TermContext';
 
 interface Course {
   id: string;
@@ -74,6 +74,7 @@ interface CourseFormData {
 
 const Courses: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
+  const { term } = useTerm();
   const [filteredCourses, setFilteredCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -83,6 +84,12 @@ const Courses: React.FC = () => {
   const [selectedTab, setSelectedTab] = useState(0);
   const [selectedProgram, setSelectedProgram] = useState('All');
   const [filterDepartment, setFilterDepartment] = useState('All');
+  const [filterSemester, setFilterSemester] = useState(term.semester);
+  const [filterAcademicYear, setFilterAcademicYear] = useState('All');
+
+  useEffect(() => {
+    setFilterSemester(term.semester);
+  }, [term.semester]);
   const [programCatalog, setProgramCatalog] = useState<DiplomaProgramCatalogItem[]>([]);
   const currentUser = useAppSelector((state) => state.auth.user);
   
@@ -90,7 +97,7 @@ const Courses: React.FC = () => {
   const watchedProgram = useWatch({ control, name: 'program' });
 
   const semesters = ['First', 'Second', 'Summer'];
-  const academicYears = ['2024-2025', '2025-2026', '2026-2027'];
+  const academicYears = ['2024-2025', '2025-2026', '2026-2027', '2027-2028'];
 
   useEffect(() => {
     fetchCatalog();
@@ -99,7 +106,7 @@ const Courses: React.FC = () => {
 
   useEffect(() => {
     filterCourses();
-  }, [courses, searchTerm, selectedProgram, filterDepartment, selectedTab]);
+  }, [courses, searchTerm, selectedProgram, filterDepartment, filterSemester, filterAcademicYear, selectedTab]);
 
   useEffect(() => {
     if (!watchedProgram) {
@@ -205,6 +212,16 @@ const Courses: React.FC = () => {
     // Filter by department
     if (filterDepartment !== 'All') {
       filtered = filtered.filter((course) => course.department === filterDepartment);
+    }
+
+    // Filter by semester
+    if (filterSemester !== 'All') {
+      filtered = filtered.filter((course) => course.semester === filterSemester);
+    }
+
+    // Filter by academic year
+    if (filterAcademicYear !== 'All') {
+      filtered = filtered.filter((course) => course.academicYear === filterAcademicYear);
     }
 
     // Filter by tab
@@ -429,7 +446,7 @@ const Courses: React.FC = () => {
                 ))}
               </TextField>
             </Grid>
-            <Grid item xs={12} md={3}>
+            <Grid item xs={12} md={2}>
               <TextField
                 fullWidth
                 select
@@ -445,7 +462,38 @@ const Courses: React.FC = () => {
                 ))}
               </TextField>
             </Grid>
-            <Grid item xs={12} md={3} />
+            <Grid item xs={12} md={2}>
+              <TextField
+                fullWidth
+                select
+                label="Semester"
+                value={filterSemester}
+                onChange={(e) => setFilterSemester(e.target.value)}
+              >
+                <MenuItem value="All">All Semesters</MenuItem>
+                {semesters.map((sem) => (
+                  <MenuItem key={sem} value={sem}>
+                    {sem} Semester
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} md={2}>
+              <TextField
+                fullWidth
+                select
+                label="Academic Year"
+                value={filterAcademicYear}
+                onChange={(e) => setFilterAcademicYear(e.target.value)}
+              >
+                <MenuItem value="All">All Academic Years</MenuItem>
+                {academicYears.map((year) => (
+                  <MenuItem key={year} value={year}>
+                    {year}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
           </Grid>
           
           <Box sx={{ mt: 2 }}>
@@ -751,24 +799,6 @@ const Courses: React.FC = () => {
                       error={!!errors.maxStudents}
                       helperText={errors.maxStudents?.message}
                       margin="normal"
-                    />
-                  )}
-                />
-              </Grid>
-              
-              <Grid item xs={12}>
-                <Controller
-                  name="requiresNightSection"
-                  control={control}
-                  render={({ field }) => (
-                    <FormControlLabel
-                      control={
-                        <Switch
-                          checked={field.value}
-                          onChange={(e) => field.onChange(e.target.checked)}
-                        />
-                      }
-                      label="Requires Night Section (4:30 PM - 9:00 PM)"
                     />
                   )}
                 />

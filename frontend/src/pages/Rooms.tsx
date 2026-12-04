@@ -36,16 +36,25 @@ import {
 import { roomService, Room } from '../services/roomService';
 import { sectionService } from '../services/sectionService';
 import SectionCalendar from '../components/SectionCalendar';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useTerm } from '../context/TermContext';
+import toast from 'react-hot-toast';
 
 const Rooms: React.FC = () => {
+  const { term } = useTerm();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   // Filters for schedule-based usage
-  const [selectedSemester, setSelectedSemester] = useState<string>('Second');
-  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>('2025-2026');
+  const [selectedSemester, setSelectedSemester] = useState<string>(term.semester);
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(term.academicYear);
+
+  useEffect(() => {
+    setSelectedSemester(term.semester);
+    setSelectedAcademicYear(term.academicYear);
+  }, [term.semester, term.academicYear]);
 
   // Usage summary per room based on sections schedule
   const [roomUsage, setRoomUsage] = useState<Record<string, { sectionCount: number; totalHours: number }>>({});
@@ -54,6 +63,7 @@ const Rooms: React.FC = () => {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
+  const [roomToDeactivate, setRoomToDeactivate] = useState<Room | null>(null);
   const [formData, setFormData] = useState({
     code: '',
     name: '',
@@ -203,16 +213,24 @@ const Rooms: React.FC = () => {
     }
   };
 
-  const handleDeactivate = async (room: Room) => {
-    if (!window.confirm(`Deactivate room ${room.code}?`)) return;
+  const handleDeactivate = (room: Room) => {
+    setRoomToDeactivate(room);
+  };
+
+  const confirmDeactivate = async () => {
+    if (!roomToDeactivate) return;
     try {
       setLoading(true);
       setError('');
-      await roomService.deleteRoom(room.id);
+      await roomService.deleteRoom(roomToDeactivate.id);
       await loadRooms();
+      toast.success(`Room ${roomToDeactivate.code} deactivated.`);
+      setRoomToDeactivate(null);
     } catch (err: any) {
       console.error('Error deactivating room:', err);
-      setError(err.response?.data?.error || 'Failed to deactivate room');
+      const msg = err.response?.data?.error || 'Failed to deactivate room';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -276,6 +294,7 @@ const Rooms: React.FC = () => {
               >
                 <MenuItem value="First">First Semester</MenuItem>
                 <MenuItem value="Second">Second Semester</MenuItem>
+                <MenuItem value="Summer">Summer</MenuItem>
               </Select>
             </FormControl>
             <FormControl size="small" sx={{ minWidth: 140 }}>
@@ -287,6 +306,8 @@ const Rooms: React.FC = () => {
               >
                 <MenuItem value="2024-2025">2024-2025</MenuItem>
                 <MenuItem value="2025-2026">2025-2026</MenuItem>
+                <MenuItem value="2026-2027">2026-2027</MenuItem>
+                <MenuItem value="2027-2028">2027-2028</MenuItem>
               </Select>
             </FormControl>
           </Box>
@@ -486,6 +507,17 @@ const Rooms: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(roomToDeactivate)}
+        title="Deactivate Room"
+        message={`Are you sure you want to deactivate room ${roomToDeactivate?.code || ''}?`}
+        confirmText="Deactivate"
+        confirmColor="error"
+        loading={loading}
+        onConfirm={confirmDeactivate}
+        onCancel={() => setRoomToDeactivate(null)}
+      />
     </Box>
   );
 };

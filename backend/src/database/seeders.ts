@@ -87,6 +87,28 @@ export class DatabaseSeeder {
         ],
       },
       {
+        email: 'jlegaspi@pup.edu.ph',
+        password: await bcrypt.hash('chair123', 10),
+        firstName: 'Jefferson',
+        lastName: 'Legaspi',
+        role: 'Chair',
+        department: 'Mechanical Engineering Department',
+        college: 'College of Engineering',
+        managedPrograms: [
+          'DMET',
+          'DEMET',
+          'DEET',
+          'Diploma in Mechanical Engineering Technology',
+          'Diploma in Electrical Engineering Technology',
+        ],
+        managedDepartments: [
+          'Mechanical Engineering Department',
+          'Electrical Engineering Department',
+          'DEMET',
+          'DEET',
+        ],
+      },
+      {
         email: 'dean.engineering@pup.edu.ph',
         password: await bcrypt.hash('dean123', 10),
         firstName: 'Engineering',
@@ -1991,6 +2013,7 @@ export class DatabaseSeeder {
 
     for (const assignment of assignments) {
       const facultyId = assignment.facultyId;
+      if (!facultyId) continue;
       const courseId = assignment.courseId;
       
       if (!facultyCourseMap.has(facultyId)) {

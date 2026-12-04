@@ -42,8 +42,11 @@ import {
   CalendarToday as CalendarIcon,
 } from '@mui/icons-material';
 import { useForm, Controller } from 'react-hook-form';
-import { getFaculty, createFaculty, updateFaculty, deleteFaculty, forceDeleteFaculty } from '../services/api';
-import { sectionService } from '../services/sectionService';
+import { getFaculty, createFaculty, updateFaculty, deleteFaculty, forceDeleteFaculty, getAssignments } from '../services/api';
+import { useAuth } from '../hooks/useAuth';
+import { useTerm } from '../context/TermContext';
+import ConfirmDialog from '../components/ConfirmDialog';
+import toast from 'react-hot-toast';
 
 interface Faculty {
   id: string;
@@ -51,7 +54,7 @@ interface Faculty {
   firstName: string;
   lastName: string;
   email: string;
-  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee';
+  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
   isActive: boolean;
@@ -66,7 +69,7 @@ interface FacultyFormData {
   firstName: string;
   lastName: string;
   email: string;
-  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee';
+  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
 }
@@ -113,44 +116,20 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
     return hours * 60 + minutes;
   };
 
+  const displayedSections = React.useMemo(
+    () =>
+      selectedFacultyId === 'all'
+        ? facultySections
+        : facultySections.filter((s) => s.faculty?.id === selectedFacultyId),
+    [facultySections, selectedFacultyId]
+  );
+
   // Get sections for a specific day
   const getSectionsForDay = (dayOfWeek: number) => {
-    return facultySections.filter(section => {
+    return displayedSections.filter(section => {
       if (!section.timeSlots) return false;
       return section.timeSlots.some((timeSlot: any) => timeSlot.dayOfWeek === dayOfWeek);
     });
-  };
-
-  // Get the starting hour index for a section
-  const getSectionStartHour = (section: any, dayOfWeek: number): number => {
-    if (!section.timeSlots) return -1;
-    
-    const timeSlot = section.timeSlots.find((slot: any) => slot.dayOfWeek === dayOfWeek);
-    if (!timeSlot) return -1;
-    
-    const startMinutes = timeToMinutes(timeSlot.startTime);
-    return Math.floor(startMinutes / 60);
-  };
-
-  // Calculate section width based on duration
-  const getSectionWidth = (section: any, dayOfWeek: number): number => {
-    if (!section.timeSlots) return 80;
-    
-    const timeSlot = section.timeSlots.find((slot: any) => slot.dayOfWeek === dayOfWeek);
-    if (!timeSlot) return 80;
-    
-    const duration = timeToMinutes(timeSlot.endTime) - timeToMinutes(timeSlot.startTime);
-    const hours = Math.ceil(duration / 60);
-    return hours * 80; // 80px per hour column
-  };
-
-  // Get section position offset
-  const getSectionLeft = (section: any, dayOfWeek: number): number => {
-    const startHour = getSectionStartHour(section, dayOfWeek);
-    if (startHour === -1) return 0;
-    
-    const hourIndex = timeSlots.findIndex(slot => slot.hour === startHour);
-    return hourIndex * 80;
   };
 
   // Convert time string to decimal hours (e.g., "07:30" -> 7.5)
@@ -162,7 +141,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
   // Determine load type for designee faculty based on time slot
   const determineDesigneeLoadType = (timeSlot: any, facultyType: string): 'Regular' | 'Extra' | 'Temporary' => {
     // Only apply special logic for designees
-    if (facultyType !== 'Designee') {
+    if (facultyType !== 'Designee' || !timeSlot) {
       return 'Regular'; // Default for non-designees
     }
 
@@ -192,6 +171,20 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
 
     // Default to regular if doesn't fit other categories
     return 'Regular';
+  };
+
+  const classifySectionLoadType = (
+    section: any,
+    timeSlot: any,
+    facultyType: string
+  ): 'Regular' | 'Extra' | 'Temporary' => {
+    if (section?.isSubstitution) {
+      return 'Temporary';
+    }
+    if (section?.assignmentType === 'Extra') {
+      return 'Extra';
+    }
+    return determineDesigneeLoadType(timeSlot, facultyType);
   };
 
   // Get color for load type
@@ -253,29 +246,54 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
         Temporary: { regular: 21, extra: 9 },
         Designee: { regular: 9, extra: 6 },
         AdminFaculty: { regular: 0, extra: 15 }, // All load is extra (part-time hours)
+        FullTimePartTime: { regular: 24, extra: 0 },
       };
       return limits[type as keyof typeof limits] || { regular: 0, extra: 0 };
     };
 
     const limit = getLoadLimitForType(selectedFaculty.type);
-    // Compute load based only on currently loaded sections (filtered by semester/AY)
-    const totalLoad = facultySections.reduce((sum, section) => {
-      if (!section.faculty || section.faculty.id !== selectedFacultyId) return sum;
-      return sum + computeSectionHours(section);
-    }, 0);
+    // Compute regular, extra, and temporary substitution load based on currently loaded assignments
+    let regularLoad = 0;
+    let extraLoad = 0;
+    let temporaryLoad = 0;
+    for (const section of facultySections) {
+      if (!section.faculty || section.faculty.id !== selectedFacultyId) continue;
+      const hrs = computeSectionHours(section);
+      const primarySlot = Array.isArray(section.timeSlots) ? section.timeSlots[0] : undefined;
+      const loadCategory = classifySectionLoadType(section, primarySlot, selectedFaculty.type);
+      if (loadCategory === 'Temporary') {
+        temporaryLoad += hrs;
+      } else if (loadCategory === 'Extra') {
+        extraLoad += hrs;
+      } else {
+        regularLoad += hrs;
+      }
+    }
+    const totalLoad = regularLoad + extraLoad + temporaryLoad;
     const maxLoad = limit.regular + limit.extra;
 
     return {
       faculty: selectedFaculty,
       totalLoad,
       maxLoad,
-      regularLoad: totalLoad, // treat all as regular for this per-semester view
-      extraLoad: 0,
+      regularLoad,
+      extraLoad,
+      temporaryLoad,
       limit
     };
   };
 
   const facultyLoad = getSelectedFacultyLoad();
+
+  const facultyHoursMap = React.useMemo(() => {
+    const map = new Map<string, number>();
+    for (const section of facultySections) {
+      const fId = section.faculty?.id;
+      if (!fId) continue;
+      map.set(fId, (map.get(fId) || 0) + computeSectionHours(section));
+    }
+    return map;
+  }, [facultySections]);
 
   return (
     <Box>
@@ -293,7 +311,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
                 <MenuItem value="all">All Faculty</MenuItem>
                 {faculty.map((f) => (
                   <MenuItem key={f.id} value={f.id}>
-                    {f.firstName} {f.lastName} ({f.type})
+                    {f.firstName} {f.lastName} ({f.type}) — {facultyHoursMap.get(f.id) || 0}h
                   </MenuItem>
                 ))}
               </Select>
@@ -321,7 +339,8 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
                             Regular: {facultyLoad.regularLoad}/{facultyLoad.limit.regular} | 
-                            Extra: {facultyLoad.extraLoad}/{facultyLoad.limit.extra}
+                            Extra: {facultyLoad.extraLoad}/{facultyLoad.limit.extra} | 
+                            Temp. Sub: {facultyLoad.temporaryLoad}
                           </Typography>
                         </Box>
                         <Chip
@@ -345,7 +364,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
           <Card>
             <CardContent sx={{ textAlign: 'center' }}>
               <Typography variant="h6" color="primary">
-                {facultySections.length}
+                {displayedSections.length}
               </Typography>
               <Typography variant="body2">
                 {selectedFacultyId === 'all' ? 'Total Sections' : 'Assigned Sections'}
@@ -357,7 +376,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
           <Card>
             <CardContent sx={{ textAlign: 'center' }}>
               <Typography variant="h6" color="success.main">
-                {facultySections.filter(s => s.isNightSection).length}
+                {displayedSections.filter(s => s.isNightSection).length}
               </Typography>
               <Typography variant="body2">Night Sections</Typography>
             </CardContent>
@@ -367,7 +386,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
           <Card>
             <CardContent sx={{ textAlign: 'center' }}>
               <Typography variant="h6" color="info.main">
-                {new Set(facultySections.map(s => s.course.code)).size}
+                {new Set(displayedSections.map(s => s.course.code)).size}
               </Typography>
               <Typography variant="body2">Unique Courses</Typography>
             </CardContent>
@@ -377,7 +396,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
           <Card>
             <CardContent sx={{ textAlign: 'center' }}>
               <Typography variant="h6" color="warning.main">
-                {facultySections.reduce((sum, s) => sum + s.enrolledStudents, 0)}
+                {displayedSections.reduce((sum, s) => sum + s.enrolledStudents, 0)}
               </Typography>
               <Typography variant="body2">Total Students</Typography>
             </CardContent>
@@ -386,7 +405,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
       </Grid>
 
       {/* Weekly Calendar */}
-      {facultySections.length > 0 ? (
+      {displayedSections.length > 0 ? (
         <Box>
           <Typography variant="h6" gutterBottom>
             Weekly Schedule View
@@ -540,8 +559,12 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
                       const left = hourIndex * 80;
                       const width = hours * 80;
 
-                      // Determine load type for this time slot
-                      const loadType = determineDesigneeLoadType(timeSlot, section.faculty?.type || 'Regular');
+                      // Determine load type for this time slot (honor substitution/assignment type first, then designee rules)
+                      const loadType = classifySectionLoadType(
+                        section,
+                        timeSlot,
+                        section.faculty?.type || 'Regular'
+                      );
                       const colorConfig = getLoadTypeColor(loadType);
 
                       return (
@@ -641,6 +664,8 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
 };
 
 const Faculty: React.FC = () => {
+  const { user } = useAuth();
+  const { term } = useTerm();
   const [faculty, setFaculty] = useState<Faculty[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -649,23 +674,43 @@ const Faculty: React.FC = () => {
   const [activeTab, setActiveTab] = useState(0);
   const [selectedFacultyId, setSelectedFacultyId] = useState<string>('all');
   const [facultySections, setFacultySections] = useState<any[]>([]);
-  const [selectedSemester, setSelectedSemester] = useState<string>('Second');
-  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>('2025-2026');
+  const [selectedSemester, setSelectedSemester] = useState<string>(term.semester);
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(term.academicYear);
+
+  useEffect(() => {
+    setSelectedSemester(term.semester);
+    setSelectedAcademicYear(term.academicYear);
+  }, [term.semester, term.academicYear]);
+  const [deleteDialog, setDeleteDialog] = useState<{
+    facultyId: string;
+    title: string;
+    message: string;
+    isForce: boolean;
+  } | null>(null);
+  const [deletingFaculty, setDeletingFaculty] = useState(false);
   
   const { control, handleSubmit, reset, formState: { errors } } = useForm<FacultyFormData>();
 
   const facultyTypes = [
     { value: 'Regular', label: 'Regular Faculty' },
     { value: 'PartTime', label: 'Part-Time Faculty' },
+    { value: 'FullTimePartTime', label: 'Full Time-Part Time' },
     { value: 'Temporary', label: 'Temporary Faculty' },
     { value: 'Designee', label: 'Designee' },
     { value: 'AdminFaculty', label: 'Admin Faculty' },
   ];
 
-  const departments = [
+  const departments = Array.from(new Set([
+    ...(user?.managedDepartments || []),
+    ...(user?.department ? [user.department] : []),
+    'Department Of Computer And Electronics Engineering Technology',
     'Computer Engineering',
     'Electronics Communication Engineer',
-  ];
+    'Office Management Technology Department',
+    'Information Technology Department',
+    'Mechanical Engineering Department',
+    'Electrical Engineering Department',
+  ]));
 
   useEffect(() => {
     fetchFaculty();
@@ -692,17 +737,37 @@ const Faculty: React.FC = () => {
 
   const loadFacultySections = async () => {
     try {
-      const filters: any = {
+      const assignments = await getAssignments({
         semester: selectedSemester,
-        academicYear: selectedAcademicYear
-      };
-      
-      if (selectedFacultyId !== 'all') {
-        filters.facultyId = selectedFacultyId;
-      }
+        academicYear: selectedAcademicYear,
+      });
 
-      const sections = await sectionService.getAllSections(filters);
-      setFacultySections(sections.filter(section => section.faculty)); // Only assigned sections
+      const approvedSchedules = (assignments || [])
+        .filter(
+          (a: any) =>
+            (a.status === 'Approved' || a.status === 'Active') &&
+            a.faculty &&
+            a.timeSlot
+        )
+        .map((a: any) => {
+          const startHour = parseInt(String(a.timeSlot?.startTime || '0').split(':')[0], 10);
+          return {
+            id: a.id,
+            sectionCode: a.section || a.sectionEntity?.sectionCode || '',
+            course: a.course,
+            faculty: a.faculty,
+            assignmentType: a.type,
+            isSubstitution: Boolean(a.isSubstitution),
+            room: a.room || a.sectionEntity?.room || 'TBA',
+            timeSlots: a.timeSlot ? [a.timeSlot] : [],
+            isNightSection: startHour >= 18,
+            lectureHours: a.lectureHours ?? a.course?.lectureHours ?? 0,
+            laboratoryHours: a.laboratoryHours ?? a.course?.laboratoryHours ?? 0,
+            enrolledStudents: a.sectionEntity?.enrolledStudents ?? 0,
+          };
+        });
+
+      setFacultySections(approvedSchedules);
     } catch (error) {
       console.error('Error loading faculty sections:', error);
       setFacultySections([]);
@@ -729,8 +794,8 @@ const Faculty: React.FC = () => {
         lastName: '',
         email: '',
         type: 'Regular',
-        department: 'Computer Engineering',
-        college: 'College of Computer and Information Sciences',
+        department: user?.managedDepartments?.[0] || user?.department || 'Department Of Computer And Electronics Engineering Technology',
+        college: 'College of Engineering',
       });
     }
     setDialogOpen(true);
@@ -757,45 +822,60 @@ const Faculty: React.FC = () => {
     }
   };
 
-  const handleDeleteFaculty = async (facultyId: string) => {
+  const handleDeleteFaculty = (facultyId: string) => {
     const facultyMember = faculty.find(f => f.id === facultyId);
-    const confirmMessage = `Are you sure you want to delete ${facultyMember?.firstName} ${facultyMember?.lastName}? This action cannot be undone.`;
-    
-    if (window.confirm(confirmMessage)) {
-      try {
+    setDeleteDialog({
+      facultyId,
+      title: 'Delete Faculty',
+      message: `Are you sure you want to delete ${facultyMember?.firstName || ''} ${facultyMember?.lastName || ''}? This action cannot be undone.`,
+      isForce: false,
+    });
+  };
+
+  const confirmDeleteFaculty = async () => {
+    if (!deleteDialog) return;
+    const { facultyId, isForce } = deleteDialog;
+    try {
+      setDeletingFaculty(true);
+      if (isForce) {
+        await forceDeleteFaculty(facultyId);
+        await fetchFaculty();
+        setError('');
+        setDeleteDialog(null);
+        toast.success('Faculty member and all related records have been deleted successfully.');
+      } else {
         await deleteFaculty(facultyId);
         await fetchFaculty();
         setError('');
-      } catch (err: any) {
-        if (err.response?.status === 409) {
-          // Faculty has dependencies
-          const errorData = err.response.data;
-          const dependencyMessage = errorData.message || 'This faculty member has existing assignments.';
-          const deps = errorData.dependencies;
-          
-          let detailMessage = `${dependencyMessage}\n\nDetails:\n`;
-          if (deps?.assignments > 0) detailMessage += `• ${deps.assignments} assignment(s)\n`;
-          if (deps?.sections > 0) detailMessage += `• ${deps.sections} section(s)\n`;
-          if (deps?.iteesRecords > 0) detailMessage += `• ${deps.iteesRecords} ITEES record(s)\n`;
-          
-          detailMessage += '\nWhat would you like to do?\n';
-          detailMessage += '• Click OK to force delete (removes all related data)\n';
-          detailMessage += '• Click Cancel to keep the faculty member';
-          
-          if (window.confirm(detailMessage)) {
-            try {
-              await forceDeleteFaculty(facultyId);
-              await fetchFaculty();
-              setError('');
-              alert('Faculty member and all related records have been deleted successfully.');
-            } catch (forceErr: any) {
-              setError(forceErr.response?.data?.error || 'Failed to force delete faculty');
-            }
-          }
-        } else {
-          setError(err.response?.data?.error || 'Failed to delete faculty');
-        }
+        setDeleteDialog(null);
+        toast.success('Faculty member deleted successfully.');
       }
+    } catch (err: any) {
+      if (!isForce && err.response?.status === 409) {
+        const errorData = err.response.data;
+        const dependencyMessage = errorData.message || 'This faculty member has existing assignments.';
+        const deps = errorData.dependencies;
+
+        let detailMessage = `${dependencyMessage}\n\nRelated records that will also be removed:\n`;
+        if (deps?.assignments > 0) detailMessage += `• ${deps.assignments} assignment(s)\n`;
+        if (deps?.sections > 0) detailMessage += `• ${deps.sections} section(s)\n`;
+        if (deps?.iteesRecords > 0) detailMessage += `• ${deps.iteesRecords} ITEES record(s)\n`;
+        detailMessage += '\nClick "Force Delete" to remove the faculty member and all related data.';
+
+        setDeleteDialog({
+          facultyId,
+          title: 'Faculty Has Existing Records',
+          message: detailMessage,
+          isForce: true,
+        });
+      } else {
+        const msg = err.response?.data?.error || 'Failed to delete faculty';
+        setError(msg);
+        toast.error(msg);
+        setDeleteDialog(null);
+      }
+    } finally {
+      setDeletingFaculty(false);
     }
   };
 
@@ -806,6 +886,7 @@ const Faculty: React.FC = () => {
       Temporary: { regular: 21, extra: 9 },
       Designee: { regular: 9, extra: 6 },
       AdminFaculty: { regular: 0, extra: 15 }, // All load is extra (part-time hours)
+      FullTimePartTime: { regular: 24, extra: 0 },
     };
     return limits[type as keyof typeof limits] || { regular: 0, extra: 0 };
   };
@@ -814,6 +895,7 @@ const Faculty: React.FC = () => {
     const colors = {
       Regular: 'primary',
       PartTime: 'secondary',
+      FullTimePartTime: 'info',
       AdminFaculty: 'info',
       Temporary: 'warning',
       Designee: 'info',
@@ -1243,6 +1325,17 @@ const Faculty: React.FC = () => {
           </DialogActions>
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteDialog)}
+        title={deleteDialog?.title || 'Delete Faculty'}
+        message={deleteDialog?.message || ''}
+        confirmText={deleteDialog?.isForce ? 'Force Delete' : 'Delete'}
+        confirmColor="error"
+        loading={deletingFaculty}
+        onConfirm={confirmDeleteFaculty}
+        onCancel={() => setDeleteDialog(null)}
+      />
     </Box>
   );
 };

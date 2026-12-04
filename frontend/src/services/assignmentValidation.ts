@@ -12,14 +12,14 @@ interface Faculty {
   firstName: string;
   lastName: string;
   fullName: string;
-  type: 'Regular' | 'Part-Time' | 'Temporary' | 'Designee' | 'AdminFaculty';
+  type: 'Regular' | 'PartTime' | 'Part-Time' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
   currentRegularLoad: number;
   currentExtraLoad: number;
-  maxRegularLoad: number;
-  maxExtraLoad: number;
-  hasITEESRestriction: boolean;
+  maxRegularLoad?: number;
+  maxExtraLoad?: number;
+  hasITEESRestriction?: boolean;
   isActive: boolean;
 }
 
@@ -34,7 +34,7 @@ interface Section {
   };
   faculty?: {
     id: string;
-    fullName: string;
+    fullName?: string;
   };
   timeSlots?: Array<{
     dayOfWeek: number;
@@ -59,8 +59,11 @@ class AssignmentValidationService {
     switch (facultyType) {
       case 'Regular':
         return { maxRegular: 21, maxExtra: 9 };
+      case 'PartTime':
       case 'Part-Time':
         return { maxRegular: 12, maxExtra: 0 };
+      case 'FullTimePartTime':
+        return { maxRegular: 24, maxExtra: 0 };
       case 'Temporary':
         return { maxRegular: 21, maxExtra: 9 };
       case 'Designee':
@@ -202,7 +205,7 @@ class AssignmentValidationService {
       }
       
       // Night class requirement check
-      if (section.isNightSection && faculty.type === 'Part-Time') {
+      if (section.isNightSection && (faculty.type === 'Part-Time' || faculty.type === 'PartTime')) {
         warnings.push('Part-time faculty assigned to night section - verify availability');
       }
       

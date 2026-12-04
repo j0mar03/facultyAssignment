@@ -17,51 +17,40 @@ import {
   Grid,
   Alert,
   CircularProgress,
-  Autocomplete,
-  Drawer,
-  IconButton,
-  Divider,
   Chip,
   Tooltip,
-  Paper,
   InputAdornment,
-  Collapse,
-  Badge,
-  Tabs,
-  Tab,
+  ToggleButton,
+  ToggleButtonGroup,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Paper,
+  Divider,
 } from '@mui/material';
 import {
-  MenuOpen as MenuOpenIcon,
-  Close as CloseIcon,
   FilterList as FilterListIcon,
   Search as SearchIcon,
   Download as DownloadIcon,
   Warning as WarningIcon,
-  CheckCircle as CheckCircleIcon,
-  ExpandMore as ExpandMoreIcon,
-  ExpandLess as ExpandLessIcon,
-  PictureAsPdf as PdfIcon,
-  TableChart as ExcelIcon,
-  Description as CsvIcon,
+  CalendarViewWeek as CalendarIcon,
+  TableRows as TableIcon,
+  Clear as ClearIcon,
 } from '@mui/icons-material';
 import FullCalendar from '@fullcalendar/react';
-import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
-import { DateSelectArg, EventClickArg, EventInput } from '@fullcalendar/core';
-import { useForm, Controller } from 'react-hook-form';
-import { DndProvider } from 'react-dnd';
-import { HTML5Backend } from 'react-dnd-html5-backend';
-import { 
-  generateSchedule, 
-  validateAssignment, 
-  getScheduleCalendar, 
-  getFaculty, 
-  getCourses, 
-  createAssignment,
-  checkScheduleConflicts 
+import { EventClickArg, EventInput } from '@fullcalendar/core';
+import {
+  getScheduleCalendar,
+  getFaculty,
+  getCourses,
+  checkScheduleConflicts,
 } from '../services/api';
-import FacultySidebar from '../components/FacultySidebar';
+import { useTerm } from '../context/TermContext';
 
 interface ScheduleEvent extends EventInput {
   id: string;
@@ -75,101 +64,200 @@ interface ScheduleEvent extends EventInput {
     facultyName: string;
     courseId: string;
     courseCode: string;
+    courseName?: string;
     type: string;
     room?: string;
     sectionCode?: string;
     sectionId?: string;
+    semester?: string;
+    academicYear?: string;
+    status?: string;
+    dayOfWeek?: number;
+    startTime?: string;
+    endTime?: string;
     isNightSection?: boolean;
     enrolledStudents?: number;
     maxStudents?: number;
     classType?: string;
     hasConflict?: boolean;
-    conflictType?: 'faculty' | 'room';
+    conflictDetails?: string[];
   };
 }
 
 interface Conflict {
+  assignment1Id?: string;
+  assignment2Id?: string;
   faculty: string;
   course1: string;
   course2: string;
   day: number;
   time1: string;
   time2: string;
+  section1?: string;
+  section2?: string;
+  room?: string;
+  type?: 'faculty' | 'room';
 }
 
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const formatTime12h = (timeStr?: string): string => {
+  if (!timeStr) return '';
+  const [hStr, mStr] = String(timeStr).split(':');
+  const h = Number(hStr);
+  const m = Number(mStr || 0);
+  if (Number.isNaN(h)) return timeStr;
+  const period = h >= 12 ? 'PM' : 'AM';
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
+};
+
+const getEventColor = (type: string): string => {
+  switch (type) {
+    case 'Regular':
+      return '#1976d2';
+    case 'Extra':
+      return '#ff9800';
+    case 'Temporary':
+      return '#9c27b0';
+    case 'OJT':
+      return '#4caf50';
+    case 'Seminar':
+      return '#00897b';
+    default:
+      return '#757575';
+  }
+};
+
 const Schedule: React.FC = () => {
+  const { term } = useTerm();
   const [events, setEvents] = useState<ScheduleEvent[]>([]);
-  const [allEvents, setAllEvents] = useState<ScheduleEvent[]>([]); // Store all events for filtering
+  const [allEvents, setAllEvents] = useState<ScheduleEvent[]>([]);
   const [faculty, setFaculty] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
-  const [openDialog, setOpenDialog] = useState(false);
-  const [selectedDate, setSelectedDate] = useState<DateSelectArg | null>(null);
-  const [selectedEvent, setSelectedEvent] = useState<EventClickArg | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [drawerOpen, setDrawerOpen] = useState(true);
-  const [selectedFaculty, setSelectedFaculty] = useState<any>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
-  const [conflictsLoading, setConflictsLoading] = useState(false);
-  const [filterExpanded, setFilterExpanded] = useState(false);
-  const [statsTab, setStatsTab] = useState(0);
-  
-  // Filter states
+  const [viewMode, setViewMode] = useState<'calendar' | 'table'>('calendar');
+  const [selectedEventDetails, setSelectedEventDetails] = useState<ScheduleEvent | null>(null);
+
+  // Filter states (always visible, synced with current default term)
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFaculty, setFilterFaculty] = useState<string>('');
   const [filterCourse, setFilterCourse] = useState<string>('');
   const [filterSection, setFilterSection] = useState<string>('');
   const [filterRoom, setFilterRoom] = useState<string>('');
   const [filterLoadType, setFilterLoadType] = useState<string>('');
-  const [semester, setSemester] = useState<string>('First');
-  const [academicYear, setAcademicYear] = useState<string>('2025-2026');
+  const [semester, setSemester] = useState<string>(term.semester);
+  const [academicYear, setAcademicYear] = useState<string>(term.academicYear);
   const [showConflictsOnly, setShowConflictsOnly] = useState(false);
-  
-  const { control, handleSubmit, reset, formState: { errors } } = useForm();
+
+  useEffect(() => {
+    setSemester(term.semester);
+    setAcademicYear(term.academicYear);
+  }, [term.semester, term.academicYear]);
+
+  useEffect(() => {
+    loadFacultyAndCourses();
+  }, []);
 
   useEffect(() => {
     loadScheduleData();
-    loadFacultyAndCourses();
   }, [semester, academicYear]);
 
   useEffect(() => {
-    if (allEvents.length > 0) {
-      loadConflicts();
-    }
-  }, [allEvents.length]);
-
-  useEffect(() => {
     applyFilters();
-  }, [searchQuery, filterFaculty, filterCourse, filterSection, filterRoom, filterLoadType, showConflictsOnly, allEvents]);
+  }, [
+    searchQuery,
+    filterFaculty,
+    filterCourse,
+    filterSection,
+    filterRoom,
+    filterLoadType,
+    showConflictsOnly,
+    allEvents,
+  ]);
+
+  const loadFacultyAndCourses = async () => {
+    try {
+      const [facultyData, coursesData] = await Promise.all([
+        getFaculty(),
+        getCourses(),
+      ]);
+      setFaculty(facultyData || []);
+      setCourses(coursesData || []);
+    } catch (err: any) {
+      console.error('Failed to load faculty and courses:', err);
+    }
+  };
 
   const loadScheduleData = async () => {
     try {
       setLoading(true);
-      const data = await getScheduleCalendar({ semester, academicYear });
-      
-      const formattedEvents: ScheduleEvent[] = data.map((item: any) => ({
-        id: item.id,
-        title: item.title || `${item.courseCode} (${item.section}) - ${item.facultyName}`,
-        start: item.start,
-        end: item.end,
-        backgroundColor: item.backgroundColor || getEventColor(item.type),
-        extendedProps: {
-          facultyId: item.facultyId,
-          facultyName: item.facultyName,
-          courseId: item.courseId,
-          courseCode: item.courseCode,
-          type: item.type,
-          room: item.room,
-          sectionCode: item.section,
-          sectionId: item.sectionId,
-          isNightSection: item.extendedProps?.isNightSection,
-          enrolledStudents: item.extendedProps?.enrolledStudents,
-          maxStudents: item.extendedProps?.maxStudents,
-          classType: item.extendedProps?.classType,
-          hasConflict: false,
-        },
-      }));
-      
+      const params: Record<string, string> = {};
+      if (semester) params.semester = semester;
+      if (academicYear) params.academicYear = academicYear;
+
+      const [data, conflictData] = await Promise.all([
+        getScheduleCalendar(params),
+        semester && academicYear
+          ? checkScheduleConflicts({ semester, academicYear }).catch(() => ({ conflicts: [] }))
+          : Promise.resolve({ conflicts: [] }),
+      ]);
+
+      const conflictsList: Conflict[] = conflictData?.conflicts || [];
+      setConflicts(conflictsList);
+
+      const formattedEvents: ScheduleEvent[] = (data || []).map((item: any) => {
+        const matchingConflicts = conflictsList.filter(
+          (conflict: Conflict) =>
+            conflict.assignment1Id === item.id || conflict.assignment2Id === item.id
+        );
+        const hasConflict = matchingConflicts.length > 0;
+        const conflictDetails = matchingConflicts.map((c: Conflict) => {
+          const isFirst = c.assignment1Id === item.id;
+          const otherCourse = isFirst ? c.course2 : c.course1;
+          const otherSection = isFirst ? c.section2 : c.section1;
+          const otherTime = isFirst ? c.time2 : c.time1;
+          const dayName = DAY_NAMES[c.day] || 'Unknown';
+          return c.type === 'room'
+            ? `Room ${c.room} conflict on ${dayName} (${otherTime}) with ${otherCourse}${otherSection ? ` (${otherSection})` : ''}`
+            : `Faculty time conflict on ${dayName} (${otherTime}) with ${otherCourse}${otherSection ? ` (${otherSection})` : ''}`;
+        });
+
+        return {
+          id: item.id,
+          title: item.title || `${item.courseCode} (${item.section || 'No Section'}) - ${item.facultyName}`,
+          start: item.start,
+          end: item.end,
+          backgroundColor: item.backgroundColor || getEventColor(item.type),
+          borderColor: hasConflict ? '#d32f2f' : undefined,
+          extendedProps: {
+            facultyId: item.facultyId,
+            facultyName: item.facultyName,
+            courseId: item.courseId,
+            courseCode: item.courseCode,
+            courseName: item.courseName,
+            type: item.type,
+            room: item.room || 'TBA',
+            sectionCode: item.section || item.extendedProps?.sectionCode || '',
+            sectionId: item.sectionId,
+            semester: item.semester,
+            academicYear: item.academicYear,
+            status: item.status,
+            dayOfWeek: item.dayOfWeek,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            isNightSection: item.extendedProps?.isNightSection,
+            enrolledStudents: item.extendedProps?.enrolledStudents,
+            maxStudents: item.extendedProps?.maxStudents,
+            classType: item.extendedProps?.classType,
+            hasConflict,
+            conflictDetails,
+          },
+        };
+      });
+
       setAllEvents(formattedEvents);
       setEvents(formattedEvents);
       setError('');
@@ -181,73 +269,16 @@ const Schedule: React.FC = () => {
     }
   };
 
-  const loadConflicts = async () => {
-    try {
-      setConflictsLoading(true);
-      const data = await checkScheduleConflicts({ semester, academicYear });
-      const conflictsList = data.conflicts || [];
-      setConflicts(conflictsList);
-      
-      // Mark events with conflicts
-      if (conflictsList.length > 0) {
-        setAllEvents(prev => prev.map(event => {
-          const props = event.extendedProps;
-          if (!props) return event;
-          
-          // Check if this event matches any conflict
-          const hasConflict = conflictsList.some((conflict: any) => {
-            // Match by faculty name and course code
-            const matchesCourse1 = props.facultyName === conflict.faculty && props.courseCode === conflict.course1;
-            const matchesCourse2 = props.facultyName === conflict.faculty && props.courseCode === conflict.course2;
-            // Also match by section code if available
-            const matchesSection1 = conflict.section1 && props.sectionCode === conflict.section1;
-            const matchesSection2 = conflict.section2 && props.sectionCode === conflict.section2;
-            
-            return (matchesCourse1 || matchesCourse2) || (matchesSection1 || matchesSection2);
-          });
-          
-          return {
-            ...event,
-            borderColor: hasConflict ? '#d32f2f' : undefined,
-            extendedProps: {
-              ...props,
-              hasConflict,
-              conflictType: hasConflict ? 'faculty' : undefined,
-            },
-          };
-        }));
-      }
-    } catch (err: any) {
-      console.error('Failed to load conflicts:', err);
-      // Don't fail the whole page if conflicts can't be loaded
-    } finally {
-      setConflictsLoading(false);
-    }
-  };
-
-  const loadFacultyAndCourses = async () => {
-    try {
-      const [facultyData, coursesData] = await Promise.all([
-        getFaculty(),
-        getCourses(),
-      ]);
-      setFaculty(facultyData);
-      setCourses(coursesData);
-    } catch (err: any) {
-      console.error('Failed to load faculty and courses:', err);
-    }
-  };
-
   const applyFilters = () => {
     let filtered = [...allEvents];
 
-    // Search filter
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(event => {
+      filtered = filtered.filter((event) => {
         const props = event.extendedProps;
         return (
           props?.courseCode?.toLowerCase().includes(query) ||
+          props?.courseName?.toLowerCase().includes(query) ||
           props?.facultyName?.toLowerCase().includes(query) ||
           props?.sectionCode?.toLowerCase().includes(query) ||
           props?.room?.toLowerCase().includes(query)
@@ -255,856 +286,738 @@ const Schedule: React.FC = () => {
       });
     }
 
-    // Faculty filter
     if (filterFaculty) {
-      filtered = filtered.filter(event => event.extendedProps?.facultyId === filterFaculty);
+      filtered = filtered.filter((event) => event.extendedProps?.facultyId === filterFaculty);
     }
 
-    // Course filter
     if (filterCourse) {
-      filtered = filtered.filter(event => event.extendedProps?.courseId === filterCourse);
+      filtered = filtered.filter((event) => event.extendedProps?.courseId === filterCourse);
     }
 
-    // Section filter
     if (filterSection) {
-      filtered = filtered.filter(event => event.extendedProps?.sectionCode === filterSection);
+      filtered = filtered.filter((event) => event.extendedProps?.sectionCode === filterSection);
     }
 
-    // Room filter
     if (filterRoom) {
-      filtered = filtered.filter(event => event.extendedProps?.room === filterRoom);
+      filtered = filtered.filter((event) => event.extendedProps?.room === filterRoom);
     }
 
-    // Load type filter
     if (filterLoadType) {
-      filtered = filtered.filter(event => event.extendedProps?.type === filterLoadType);
+      filtered = filtered.filter((event) => event.extendedProps?.type === filterLoadType);
     }
 
-    // Conflicts only filter
     if (showConflictsOnly) {
-      filtered = filtered.filter(event => event.extendedProps?.hasConflict === true);
+      filtered = filtered.filter((event) => event.extendedProps?.hasConflict === true);
     }
 
     setEvents(filtered);
   };
 
-  const getEventColor = (type: string): string => {
-    switch (type) {
-      case 'Regular':
-        return '#1976d2';
-      case 'Extra':
-        return '#ff9800';
-      case 'OJT':
-        return '#4caf50';
-      case 'Seminar':
-        return '#9c27b0';
-      default:
-        return '#757575';
-    }
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterFaculty('');
+    setFilterCourse('');
+    setFilterSection('');
+    setFilterRoom('');
+    setFilterLoadType('');
+    setShowConflictsOnly(false);
   };
 
-  const handleDateSelect = (selectInfo: DateSelectArg) => {
-    setSelectedDate(selectInfo);
-    setOpenDialog(true);
-  };
+  const hasActiveFilters = Boolean(
+    searchQuery ||
+      filterFaculty ||
+      filterCourse ||
+      filterSection ||
+      filterRoom ||
+      filterLoadType ||
+      showConflictsOnly
+  );
 
   const handleEventClick = (clickInfo: EventClickArg) => {
-    setSelectedEvent(clickInfo);
-    const props = clickInfo.event.extendedProps;
-    const start = clickInfo.event.start;
-    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dayName = start ? dayNames[start.getDay()] : 'Unknown';
-    
-    const details = `
-      Course: ${props?.courseCode}
-      Section: ${props?.sectionCode || 'N/A'}
-      Faculty: ${props?.facultyName}
-      Type: ${props?.type}
-      Room: ${props?.room || 'TBA'}
-      Day: ${dayName} (Weekly Recurring)
-      Time: ${clickInfo.event.start?.toLocaleTimeString()} - ${clickInfo.event.end?.toLocaleTimeString()}
-      Students: ${props?.enrolledStudents || 0}/${props?.maxStudents || 0}
-      ${props?.isNightSection ? 'Night Section: Yes' : ''}
-      ${props?.hasConflict ? '⚠️ CONFLICT DETECTED' : ''}
-      
-      Note: This schedule repeats every week. The date shown is for display purposes only.
-    `;
-    
-    alert(details);
-  };
-
-  const handleGenerateSchedule = async () => {
-    try {
-      const result = await generateSchedule({
-        semester: semester,
-        academicYear: academicYear,
-      });
-      
-      if (result.success) {
-        setError('');
-        loadScheduleData();
-        loadConflicts();
-      } else {
-        setError(`Failed to assign ${result.unassignedCourses?.length || 0} courses`);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to generate schedule');
+    const matched = events.find((e) => e.id === clickInfo.event.id);
+    if (matched) {
+      setSelectedEventDetails(matched);
     }
   };
 
-  const onSubmitAssignment = async (data: any) => {
-    try {
-      const timeSlotData = {
-        ...data,
-        dayOfWeek: selectedDate?.start.getDay() || 1,
-        startTime: selectedDate?.start.toTimeString().slice(0, 5) || '09:00',
-        endTime: selectedDate?.end?.toTimeString().slice(0, 5) || '12:00',
-        semester: semester,
-        academicYear: academicYear,
-      };
-
-      await createAssignment(timeSlotData);
-      
-      setOpenDialog(false);
-      reset();
-      loadScheduleData();
-      loadConflicts();
-      setError('');
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to create assignment');
-    }
-  };
-
-  // Export functions
   const exportToCSV = () => {
-    const headers = ['Course', 'Section', 'Faculty', 'Type', 'Room', 'Day', 'Start Time', 'End Time', 'Students'];
-    const rows = events.map(event => {
+    const headers = [
+      'Day',
+      'Start Time',
+      'End Time',
+      'Course Code',
+      'Course Name',
+      'Section',
+      'Faculty',
+      'Room',
+      'Load Type',
+      'Semester',
+      'Academic Year',
+    ];
+    const rows = sortedTableEvents.map((event) => {
       const props = event.extendedProps;
-      const start = new Date(event.start);
-      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayIndex = props?.dayOfWeek ?? new Date(event.start).getDay();
       return [
+        DAY_NAMES[dayIndex] || '',
+        formatTime12h(props?.startTime) || new Date(event.start).toLocaleTimeString(),
+        formatTime12h(props?.endTime) || new Date(event.end).toLocaleTimeString(),
         props?.courseCode || '',
+        props?.courseName || '',
         props?.sectionCode || '',
         props?.facultyName || '',
-        props?.type || '',
         props?.room || 'TBA',
-        dayNames[start.getDay()],
-        start.toLocaleTimeString(),
-        new Date(event.end).toLocaleTimeString(),
-        `${props?.enrolledStudents || 0}/${props?.maxStudents || 0}`
+        props?.type || '',
+        props?.semester || semester || '',
+        props?.academicYear || academicYear || '',
       ];
     });
 
     const csvContent = [
       headers.join(','),
-      ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
+      ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `schedule_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `master_schedule_${semester || 'all'}_${academicYear || 'all'}.csv`;
     a.click();
     window.URL.revokeObjectURL(url);
   };
 
-  const exportToExcel = () => {
-    // For Excel export, we'll use CSV format which Excel can open
-    exportToCSV();
-  };
-
-  const exportToPDF = () => {
-    // Simple PDF export using window.print
-    window.print();
-  };
-
-  // Statistics calculations
   const stats = useMemo(() => {
     const totalEvents = allEvents.length;
     const totalConflicts = conflicts.length;
-    const uniqueFaculty = new Set(allEvents.map(e => e.extendedProps?.facultyId)).size;
-    const uniqueCourses = new Set(allEvents.map(e => e.extendedProps?.courseId)).size;
-    const uniqueRooms = new Set(allEvents.map(e => e.extendedProps?.room).filter(Boolean)).size;
-    const unassignedCount = 0; // Would need to fetch from sections API
-    
-    const loadTypeCounts = allEvents.reduce((acc, event) => {
-      const type = event.extendedProps?.type || 'Unknown';
-      acc[type] = (acc[type] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
+    const uniqueFaculty = new Set(events.map((e) => e.extendedProps?.facultyId).filter(Boolean)).size;
+    const uniqueSections = new Set(events.map((e) => e.extendedProps?.sectionCode).filter(Boolean)).size;
+    const uniqueRooms = new Set(
+      events.map((e) => e.extendedProps?.room).filter((r) => r && r !== 'TBA')
+    ).size;
 
     return {
       totalEvents,
       totalConflicts,
       uniqueFaculty,
-      uniqueCourses,
+      uniqueSections,
       uniqueRooms,
-      unassignedCount,
-      loadTypeCounts,
     };
-  }, [allEvents, conflicts]);
+  }, [allEvents, events, conflicts]);
 
-  // Get unique values for filters
   const uniqueSections = useMemo(() => {
-    return Array.from(new Set(allEvents.map(e => e.extendedProps?.sectionCode).filter(Boolean))).sort();
+    return Array.from(
+      new Set(allEvents.map((e) => e.extendedProps?.sectionCode).filter(Boolean))
+    ).sort() as string[];
   }, [allEvents]);
 
   const uniqueRooms = useMemo(() => {
-    return Array.from(new Set(allEvents.map(e => e.extendedProps?.room).filter(Boolean))).sort();
+    return Array.from(
+      new Set(allEvents.map((e) => e.extendedProps?.room).filter(Boolean))
+    ).sort() as string[];
   }, [allEvents]);
 
-  if (loading) {
-    return (
-      <Box display="flex" justifyContent="center" alignItems="center" minHeight="400px">
-        <CircularProgress />
-      </Box>
-    );
-  }
-
-  const drawerWidth = 350;
+  const sortedTableEvents = useMemo(() => {
+    const dayOrder = (d?: number) => (d === 0 ? 7 : d ?? 8);
+    return [...events].sort((a, b) => {
+      const dayDiff = dayOrder(a.extendedProps?.dayOfWeek) - dayOrder(b.extendedProps?.dayOfWeek);
+      if (dayDiff !== 0) return dayDiff;
+      return String(a.extendedProps?.startTime || '').localeCompare(
+        String(b.extendedProps?.startTime || '')
+      );
+    });
+  }, [events]);
 
   return (
-    <DndProvider backend={HTML5Backend}>
-      <Box sx={{ display: 'flex', height: '100vh' }}>
-        {/* Faculty Sidebar Drawer */}
-        <Drawer
-          variant="persistent"
-          anchor="left"
-          open={drawerOpen}
-          sx={{
-            width: drawerWidth,
-            flexShrink: 0,
-            '& .MuiDrawer-paper': {
-              width: drawerWidth,
-              boxSizing: 'border-box',
-              position: 'relative',
-            },
-          }}
-        >
-          <Box sx={{ p: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-              Faculty Panel
-            </Typography>
-            <IconButton onClick={() => setDrawerOpen(false)} size="small">
-              <CloseIcon />
-            </IconButton>
-          </Box>
-          <Divider />
-          
-          {selectedFaculty && (
-            <Box sx={{ p: 2, backgroundColor: 'primary.light' }}>
-              <Typography variant="subtitle2">Selected Faculty</Typography>
-              <Chip 
-                label={selectedFaculty.fullName} 
-                onDelete={() => setSelectedFaculty(null)}
-                sx={{ mt: 1 }}
-              />
-            </Box>
-          )}
-          
-          <FacultySidebar 
-            onFacultySelect={setSelectedFaculty}
-            selectedFacultyId={selectedFaculty?.id}
-          />
-        </Drawer>
+    <Box sx={{ p: 3 }}>
+      {/* Header */}
+      <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3} flexWrap="wrap" gap={2}>
+        <Box>
+          <Typography variant="h4" fontWeight="bold">
+            Master Class Schedule
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Weekly timetable of approved and active classes across all faculty, sections, and rooms.
+            {semester && academicYear ? ` Showing ${semester} Semester, AY ${academicYear}.` : ''}
+          </Typography>
+        </Box>
+        <Box display="flex" gap={1.5} alignItems="center" flexWrap="wrap">
+          <ToggleButtonGroup
+            value={viewMode}
+            exclusive
+            size="small"
+            onChange={(_, next) => {
+              if (next) setViewMode(next);
+            }}
+          >
+            <ToggleButton value="calendar">
+              <CalendarIcon fontSize="small" sx={{ mr: 0.5 }} />
+              Calendar
+            </ToggleButton>
+            <ToggleButton value="table">
+              <TableIcon fontSize="small" sx={{ mr: 0.5 }} />
+              Table
+            </ToggleButton>
+          </ToggleButtonGroup>
+          <Button
+            variant="outlined"
+            startIcon={<DownloadIcon />}
+            onClick={exportToCSV}
+            disabled={events.length === 0}
+          >
+            Export CSV
+          </Button>
+        </Box>
+      </Box>
 
-        {/* Main Content */}
-        <Box
-          component="main"
-          sx={{
-            flexGrow: 1,
-            transition: (theme) => theme.transitions.create('margin', {
-              easing: theme.transitions.easing.sharp,
-              duration: theme.transitions.duration.leavingScreen,
-            }),
-            marginLeft: drawerOpen ? 0 : `-${drawerWidth}px`,
-            p: 3,
-            overflow: 'auto'
-          }}
-        >
-          {/* Header */}
-          <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={2}>
-            <Box display="flex" alignItems="center" gap={2}>
-              {!drawerOpen && (
-                <IconButton onClick={() => setDrawerOpen(true)}>
-                  <MenuOpenIcon />
-                </IconButton>
+      {/* Summary Stats */}
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        <Grid item xs={6} sm={4} md={2}>
+          <Card variant="outlined">
+            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              <Typography color="text.secondary" variant="caption">
+                Showing Classes
+              </Typography>
+              <Typography variant="h5" fontWeight="bold">
+                {events.length}
+                <Typography component="span" variant="caption" color="text.secondary">
+                  {' '}/ {stats.totalEvents}
+                </Typography>
+              </Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={4} md={2}>
+          <Card variant="outlined">
+            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              <Typography color="text.secondary" variant="caption">
+                Faculty
+              </Typography>
+              <Typography variant="h5" fontWeight="bold">
+                {stats.uniqueFaculty}
+              </Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={4} md={2}>
+          <Card variant="outlined">
+            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              <Typography color="text.secondary" variant="caption">
+                Sections
+              </Typography>
+              <Typography variant="h5" fontWeight="bold">
+                {stats.uniqueSections}
+              </Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={4} md={2}>
+          <Card variant="outlined">
+            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              <Typography color="text.secondary" variant="caption">
+                Rooms Used
+              </Typography>
+              <Typography variant="h5" fontWeight="bold">
+                {stats.uniqueRooms}
+              </Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={4} md={2}>
+          <Card variant="outlined">
+            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              <Typography color="text.secondary" variant="caption">
+                Conflicts
+              </Typography>
+              <Typography
+                variant="h5"
+                fontWeight="bold"
+                color={stats.totalConflicts > 0 ? 'error.main' : 'success.main'}
+              >
+                {stats.totalConflicts}
+              </Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
+
+      {/* Always-Visible Filters */}
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+            <Box display="flex" alignItems="center" gap={1}>
+              <FilterListIcon color="primary" />
+              <Typography variant="h6">Filter Schedule</Typography>
+            </Box>
+            <Box display="flex" alignItems="center" gap={1}>
+              <Button
+                size="small"
+                variant={showConflictsOnly ? 'contained' : 'outlined'}
+                color={showConflictsOnly ? 'error' : 'inherit'}
+                startIcon={<WarningIcon />}
+                onClick={() => setShowConflictsOnly(!showConflictsOnly)}
+              >
+                {showConflictsOnly ? 'Conflicts Only' : `Conflicts (${conflicts.length})`}
+              </Button>
+              {hasActiveFilters && (
+                <Button size="small" variant="outlined" startIcon={<ClearIcon />} onClick={clearFilters}>
+                  Clear Filters
+                </Button>
               )}
-              <Typography variant="h4">Schedule Management</Typography>
-            </Box>
-            <Box display="flex" gap={1} flexWrap="wrap">
-              <Button
-                variant="outlined"
-                startIcon={<DownloadIcon />}
-                onClick={() => {
-                  // Simple menu for export options
-                  const menu = document.createElement('div');
-                  menu.style.position = 'absolute';
-                  menu.style.zIndex = '1000';
-                  // For now, just trigger CSV export
-                  exportToCSV();
-                }}
-              >
-                Export
-              </Button>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={handleGenerateSchedule}
-              >
-                Generate Optimal Schedule
-              </Button>
             </Box>
           </Box>
 
-          {/* Statistics Dashboard */}
-          <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Total Assignments
-                  </Typography>
-                  <Typography variant="h5">{stats.totalEvents}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Conflicts
-                  </Typography>
-                  <Typography variant="h5" color={stats.totalConflicts > 0 ? 'error' : 'success'}>
-                    {stats.totalConflicts}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Faculty
-                  </Typography>
-                  <Typography variant="h5">{stats.uniqueFaculty}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Courses
-                  </Typography>
-                  <Typography variant="h5">{stats.uniqueCourses}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Rooms Used
-                  </Typography>
-                  <Typography variant="h5">{stats.uniqueRooms}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Card>
-                <CardContent>
-                  <Typography color="textSecondary" gutterBottom variant="body2">
-                    Showing
-                  </Typography>
-                  <Typography variant="h5">{events.length}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-
-          {/* Filters Section */}
-          <Card sx={{ mb: 3 }}>
-            <CardContent>
-              <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                <Box display="flex" alignItems="center" gap={1}>
-                  <FilterListIcon />
-                  <Typography variant="h6">Filters</Typography>
-                  {conflicts.length > 0 && (
-                    <Badge badgeContent={conflicts.length} color="error">
-                      <WarningIcon color="error" />
-                    </Badge>
-                  )}
-                </Box>
-                <IconButton onClick={() => setFilterExpanded(!filterExpanded)}>
-                  {filterExpanded ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-                </IconButton>
-              </Box>
-              
-              {/* Quick Search */}
+          <Grid container spacing={2}>
+            <Grid item xs={12} md={4}>
               <TextField
                 fullWidth
-                placeholder="Search by course, faculty, section, or room..."
+                size="small"
+                placeholder="Search course, faculty, section, or room..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 InputProps={{
                   startAdornment: (
                     <InputAdornment position="start">
-                      <SearchIcon />
+                      <SearchIcon fontSize="small" />
                     </InputAdornment>
                   ),
                 }}
-                sx={{ mb: 2 }}
               />
-
-              <Collapse in={filterExpanded}>
-                <Grid container spacing={2} sx={{ mt: 1 }}>
-                  <Grid item xs={12} sm={6} md={2}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Semester</InputLabel>
-                      <Select
-                        value={semester}
-                        label="Semester"
-                        onChange={(e) => setSemester(e.target.value)}
-                      >
-                        <MenuItem value="First">First Semester</MenuItem>
-                        <MenuItem value="Second">Second Semester</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={2}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Academic Year</InputLabel>
-                      <Select
-                        value={academicYear}
-                        label="Academic Year"
-                        onChange={(e) => setAcademicYear(e.target.value)}
-                      >
-                        <MenuItem value="2024-2025">2024-2025</MenuItem>
-                        <MenuItem value="2025-2026">2025-2026</MenuItem>
-                        <MenuItem value="2026-2027">2026-2027</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Faculty</InputLabel>
-                      <Select
-                        value={filterFaculty}
-                        label="Faculty"
-                        onChange={(e) => setFilterFaculty(e.target.value)}
-                      >
-                        <MenuItem value="">All Faculty</MenuItem>
-                        {faculty.map((f) => (
-                          <MenuItem key={f.id} value={f.id}>
-                            {f.fullName || `${f.firstName} ${f.lastName}`}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Course</InputLabel>
-                      <Select
-                        value={filterCourse}
-                        label="Course"
-                        onChange={(e) => setFilterCourse(e.target.value)}
-                      >
-                        <MenuItem value="">All Courses</MenuItem>
-                        {courses.map((c) => (
-                          <MenuItem key={c.id} value={c.id}>
-                            {c.code} - {c.name}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={2}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Section</InputLabel>
-                      <Select
-                        value={filterSection}
-                        label="Section"
-                        onChange={(e) => setFilterSection(e.target.value)}
-                      >
-                        <MenuItem value="">All Sections</MenuItem>
-                        {uniqueSections.map((section) => (
-                          <MenuItem key={section} value={section}>
-                            {section}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={2}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Room</InputLabel>
-                      <Select
-                        value={filterRoom}
-                        label="Room"
-                        onChange={(e) => setFilterRoom(e.target.value)}
-                      >
-                        <MenuItem value="">All Rooms</MenuItem>
-                        {uniqueRooms.map((room) => (
-                          <MenuItem key={room} value={room}>
-                            {room}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={2}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Load Type</InputLabel>
-                      <Select
-                        value={filterLoadType}
-                        label="Load Type"
-                        onChange={(e) => setFilterLoadType(e.target.value)}
-                      >
-                        <MenuItem value="">All Types</MenuItem>
-                        <MenuItem value="Regular">Regular</MenuItem>
-                        <MenuItem value="Extra">Extra</MenuItem>
-                        <MenuItem value="OJT">OJT</MenuItem>
-                        <MenuItem value="Seminar">Seminar</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12}>
-                    <Button
-                      variant={showConflictsOnly ? 'contained' : 'outlined'}
-                      color={showConflictsOnly ? 'error' : 'primary'}
-                      startIcon={<WarningIcon />}
-                      onClick={() => setShowConflictsOnly(!showConflictsOnly)}
-                    >
-                      {showConflictsOnly ? 'Showing Conflicts Only' : 'Show Conflicts Only'}
-                    </Button>
-                    {(filterFaculty || filterCourse || filterSection || filterRoom || filterLoadType) && (
-                      <Button
-                        variant="outlined"
-                        onClick={() => {
-                          setFilterFaculty('');
-                          setFilterCourse('');
-                          setFilterSection('');
-                          setFilterRoom('');
-                          setFilterLoadType('');
-                          setSearchQuery('');
-                        }}
-                        sx={{ ml: 2 }}
-                      >
-                        Clear Filters
-                      </Button>
-                    )}
-                  </Grid>
-                </Grid>
-              </Collapse>
-            </CardContent>
-          </Card>
-
-          {/* Conflicts Alert */}
-          {conflicts.length > 0 && (
-            <Alert 
-              severity="error" 
-              sx={{ mb: 2 }}
-              action={
-                <Button color="inherit" size="small" onClick={() => setShowConflictsOnly(true)}>
-                  View Conflicts
-                </Button>
-              }
-            >
-              <Typography variant="body2">
-                <strong>{conflicts.length} scheduling conflict(s) detected!</strong> Click "View Conflicts" to see details.
-              </Typography>
-            </Alert>
-          )}
-
-          {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {error}
-            </Alert>
-          )}
-
-          {/* Schedule Calendar */}
-          <Card>
-            <CardContent>
-              <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-                <Typography variant="body2" sx={{ fontStyle: 'italic' }}>
-                  Drag faculty from the left panel onto calendar time slots to assign them to courses.
-                  {conflicts.length > 0 && ' Conflicts are highlighted in red.'}
-                </Typography>
-                <Chip 
-                  label="📅 Weekly Recurring Schedule" 
-                  color="info" 
-                  size="small"
-                  sx={{ fontWeight: 'bold' }}
-                />
-                <Typography variant="caption" color="text.secondary">
-                  Note: Dates shown are for display only. Schedules repeat weekly.
-                </Typography>
-              </Box>
-              <FullCalendar
-                plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-                headerToolbar={{
-                  left: 'prev,next today',
-                  center: 'title',
-                  right: 'dayGridMonth,timeGridWeek,timeGridDay',
-                }}
-                initialView="timeGridWeek"
-                editable={true}
-                selectable={true}
-                selectMirror={true}
-                events={events.map(event => ({
-                  ...event,
-                  borderColor: event.extendedProps?.hasConflict ? '#d32f2f' : undefined,
-                  borderWidth: event.extendedProps?.hasConflict ? 3 : 1,
-                  // Add recurring indicator to title
-                  title: event.title ? `${event.title} (Weekly)` : event.title,
-                }))}
-                select={handleDateSelect}
-                eventClick={handleEventClick}
-                slotMinTime="07:30:00"
-                slotMaxTime="21:00:00"
-                weekends={true}
-                height="auto"
-                // Customize date display to emphasize day names
-                dayHeaderFormat={{ weekday: 'long' }}
-                slotLabelFormat={{
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  hour12: true
-                }}
-                eventContent={(eventInfo) => {
-                  const props = eventInfo.event.extendedProps;
-                  return (
-                    <Tooltip
-                      title={
-                        <Box>
-                          <Typography variant="subtitle2" fontWeight="bold">
-                            {props?.courseCode} - {props?.sectionCode}
-                          </Typography>
-                          <Typography variant="body2">Faculty: {props?.facultyName}</Typography>
-                          <Typography variant="body2">Room: {props?.room || 'TBA'}</Typography>
-                          <Typography variant="body2">
-                            Students: {props?.enrolledStudents || 0}/{props?.maxStudents || 0}
-                          </Typography>
-                          <Typography variant="body2">Type: {props?.type}</Typography>
-                          {props?.hasConflict && (
-                            <Typography variant="body2" color="error" fontWeight="bold">
-                              ⚠️ CONFLICT DETECTED
-                            </Typography>
-                          )}
-                        </Box>
-                      }
-                      arrow
-                    >
-                      <Box sx={{ p: 0.5, fontSize: '0.75rem' }}>
-                        <Typography variant="caption" fontWeight="bold" noWrap>
-                          {props?.courseCode}
-                        </Typography>
-                        <Typography variant="caption" display="block" noWrap>
-                          {props?.sectionCode}
-                        </Typography>
-                        <Typography variant="caption" display="block" noWrap>
-                          {props?.facultyName?.split(' ').pop()}
-                        </Typography>
-                        {props?.hasConflict && (
-                          <WarningIcon sx={{ fontSize: 12, color: 'error.main', mt: 0.5 }} />
-                        )}
-                      </Box>
-                    </Tooltip>
-                  );
-                }}
-              />
-            </CardContent>
-          </Card>
-
-          {/* Legend */}
-          <Box mt={3}>
-            <Grid container spacing={2} alignItems="center">
-              <Grid item>
-                <Typography variant="body2" sx={{ fontWeight: 'bold', mr: 1 }}>
-                  Legend:
-                </Typography>
-              </Grid>
-              <Grid item>
-                <Box display="flex" alignItems="center">
-                  <Box
-                    sx={{
-                      width: 20,
-                      height: 20,
-                      backgroundColor: '#1976d2',
-                      mr: 1,
-                    }}
-                  />
-                  <Typography variant="body2">Regular Load</Typography>
-                </Box>
-              </Grid>
-              <Grid item>
-                <Box display="flex" alignItems="center">
-                  <Box
-                    sx={{
-                      width: 20,
-                      height: 20,
-                      backgroundColor: '#ff9800',
-                      mr: 1,
-                    }}
-                  />
-                  <Typography variant="body2">Extra Load</Typography>
-                </Box>
-              </Grid>
-              <Grid item>
-                <Box display="flex" alignItems="center">
-                  <Box
-                    sx={{
-                      width: 20,
-                      height: 20,
-                      backgroundColor: '#4caf50',
-                      mr: 1,
-                    }}
-                  />
-                  <Typography variant="body2">OJT/Practicum</Typography>
-                </Box>
-              </Grid>
-              <Grid item>
-                <Box display="flex" alignItems="center">
-                  <Box
-                    sx={{
-                      width: 20,
-                      height: 20,
-                      backgroundColor: '#9c27b0',
-                      mr: 1,
-                    }}
-                  />
-                  <Typography variant="body2">Seminar</Typography>
-                </Box>
-              </Grid>
-              {conflicts.length > 0 && (
-                <Grid item>
-                  <Box display="flex" alignItems="center">
-                    <Box
-                      sx={{
-                        width: 20,
-                        height: 20,
-                        border: '3px solid #d32f2f',
-                        backgroundColor: 'transparent',
-                        mr: 1,
-                      }}
-                    />
-                    <Typography variant="body2" color="error">Conflict</Typography>
-                  </Box>
-                </Grid>
-              )}
             </Grid>
+            <Grid item xs={6} sm={4} md={2}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Semester</InputLabel>
+                <Select
+                  value={semester}
+                  label="Semester"
+                  onChange={(e) => setSemester(e.target.value)}
+                >
+                  <MenuItem value="">All Semesters</MenuItem>
+                  <MenuItem value="First">First Semester</MenuItem>
+                  <MenuItem value="Second">Second Semester</MenuItem>
+                  <MenuItem value="Summer">Summer</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={6} sm={4} md={2}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Academic Year</InputLabel>
+                <Select
+                  value={academicYear}
+                  label="Academic Year"
+                  onChange={(e) => setAcademicYear(e.target.value)}
+                >
+                  <MenuItem value="">All Academic Years</MenuItem>
+                  <MenuItem value="2024-2025">2024-2025</MenuItem>
+                  <MenuItem value="2025-2026">2025-2026</MenuItem>
+                  <MenuItem value="2026-2027">2026-2027</MenuItem>
+                  <MenuItem value="2027-2028">2027-2028</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={6} sm={4} md={2}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Load Type</InputLabel>
+                <Select
+                  value={filterLoadType}
+                  label="Load Type"
+                  onChange={(e) => setFilterLoadType(e.target.value)}
+                >
+                  <MenuItem value="">All Types</MenuItem>
+                  <MenuItem value="Regular">Regular</MenuItem>
+                  <MenuItem value="Extra">Extra</MenuItem>
+                  <MenuItem value="Temporary">Temporary Substitution</MenuItem>
+                  <MenuItem value="OJT">OJT</MenuItem>
+                  <MenuItem value="Seminar">Seminar</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={6} sm={4} md={2}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Section</InputLabel>
+                <Select
+                  value={filterSection}
+                  label="Section"
+                  onChange={(e) => setFilterSection(e.target.value)}
+                >
+                  <MenuItem value="">All Sections</MenuItem>
+                  {uniqueSections.map((sec) => (
+                    <MenuItem key={sec} value={sec}>
+                      {sec}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={4} md={4}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Faculty</InputLabel>
+                <Select
+                  value={filterFaculty}
+                  label="Faculty"
+                  onChange={(e) => setFilterFaculty(e.target.value)}
+                >
+                  <MenuItem value="">All Faculty</MenuItem>
+                  {faculty.map((f) => (
+                    <MenuItem key={f.id} value={f.id}>
+                      {f.fullName || `${f.firstName} ${f.lastName}`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={4} md={4}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Course</InputLabel>
+                <Select
+                  value={filterCourse}
+                  label="Course"
+                  onChange={(e) => setFilterCourse(e.target.value)}
+                >
+                  <MenuItem value="">All Courses</MenuItem>
+                  {courses.map((c) => (
+                    <MenuItem key={c.id} value={c.id}>
+                      {c.code} - {c.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={4} md={4}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Room</InputLabel>
+                <Select
+                  value={filterRoom}
+                  label="Room"
+                  onChange={(e) => setFilterRoom(e.target.value)}
+                >
+                  <MenuItem value="">All Rooms</MenuItem>
+                  {uniqueRooms.map((room) => (
+                    <MenuItem key={room} value={room}>
+                      {room}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+          </Grid>
+        </CardContent>
+      </Card>
+
+      {/* Conflicts Alert */}
+      {conflicts.length > 0 && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => setShowConflictsOnly((prev) => !prev)}
+            >
+              {showConflictsOnly ? 'Show All' : 'Show Conflicts'}
+            </Button>
+          }
+        >
+          <Typography variant="body2">
+            <strong>{conflicts.length} scheduling conflict(s) detected</strong> for this term.
+          </Typography>
+        </Alert>
+      )}
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+
+      {/* Color Legend */}
+      <Box display="flex" alignItems="center" gap={2} flexWrap="wrap" mb={2}>
+        <Typography variant="body2" fontWeight="bold">
+          Color Legend:
+        </Typography>
+        {[
+          { label: 'Regular', color: '#1976d2' },
+          { label: 'Extra', color: '#ff9800' },
+          { label: 'Temporary Substitution', color: '#9c27b0' },
+          { label: 'OJT/Practicum', color: '#4caf50' },
+          { label: 'Seminar', color: '#00897b' },
+        ].map((item) => (
+          <Box key={item.label} display="flex" alignItems="center" gap={0.75}>
+            <Box sx={{ width: 14, height: 14, borderRadius: 0.5, backgroundColor: item.color }} />
+            <Typography variant="caption">{item.label}</Typography>
           </Box>
-        </Box>
+        ))}
+        {conflicts.length > 0 && (
+          <Box display="flex" alignItems="center" gap={0.75}>
+            <Box sx={{ width: 14, height: 14, borderRadius: 0.5, border: '2px solid #d32f2f' }} />
+            <Typography variant="caption" color="error">
+              Conflict
+            </Typography>
+          </Box>
+        )}
       </Box>
 
-      {/* Dialog outside the main layout */}
-      <Dialog open={openDialog} onClose={() => setOpenDialog(false)} maxWidth="md" fullWidth>
-        <form onSubmit={handleSubmit(onSubmitAssignment)}>
-          <DialogTitle>Create New Assignment</DialogTitle>
-          <DialogContent>
-            <Grid container spacing={2} sx={{ mt: 1 }}>
-              <Grid item xs={12} md={6}>
-                <Controller
-                  name="facultyId"
-                  control={control}
-                  rules={{ required: 'Faculty is required' }}
-                  render={({ field }) => (
-                    <Autocomplete
-                      {...field}
-                      options={faculty}
-                      getOptionLabel={(option) => `${option.firstName} ${option.lastName} (${option.employeeId})`}
-                      onChange={(event, newValue) => {
-                        field.onChange(newValue?.id || '');
-                      }}
-                      renderInput={(params) => (
-                        <TextField
-                          {...params}
-                          label="Select Faculty"
-                          error={!!errors.facultyId}
-                          helperText={errors.facultyId?.message}
-                          fullWidth
-                        />
+      {/* Main Content */}
+      {loading ? (
+        <Box display="flex" justifyContent="center" alignItems="center" minHeight="300px">
+          <CircularProgress />
+        </Box>
+      ) : events.length === 0 ? (
+        <Card>
+          <CardContent sx={{ textAlign: 'center', py: 6 }}>
+            <Typography variant="h6" color="text.secondary" gutterBottom>
+              No classes match the selected filters
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Try changing the Semester / Academic Year or clearing your filters.
+            </Typography>
+            {hasActiveFilters && (
+              <Button variant="outlined" onClick={clearFilters}>
+                Clear Filters
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : viewMode === 'calendar' ? (
+        <Card>
+          <CardContent>
+            <FullCalendar
+              plugins={[timeGridPlugin, interactionPlugin]}
+              headerToolbar={{
+                left: '',
+                center: '',
+                right: 'timeGridWeek,timeGridDay',
+              }}
+              initialView="timeGridWeek"
+              allDaySlot={false}
+              editable={false}
+              selectable={false}
+              events={events}
+              eventClick={handleEventClick}
+              slotMinTime="07:30:00"
+              slotMaxTime="21:30:00"
+              weekends={true}
+              height="auto"
+              dayHeaderFormat={{ weekday: 'long' }}
+              slotLabelFormat={{
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: true,
+              }}
+              eventContent={(eventInfo) => {
+                const props = eventInfo.event.extendedProps;
+                return (
+                  <Tooltip
+                    title={
+                      <Box>
+                        <Typography variant="subtitle2" fontWeight="bold">
+                          {props?.courseCode} {props?.sectionCode ? `(${props.sectionCode})` : ''}
+                        </Typography>
+                        <Typography variant="body2">Faculty: {props?.facultyName}</Typography>
+                        <Typography variant="body2">Room: {props?.room || 'TBA'}</Typography>
+                        <Typography variant="body2">
+                          Time: {formatTime12h(props?.startTime)} – {formatTime12h(props?.endTime)}
+                        </Typography>
+                        <Typography variant="body2">Type: {props?.type}</Typography>
+                        {props?.hasConflict && (
+                          <Typography variant="body2" color="error" fontWeight="bold">
+                            ⚠️ CONFLICT DETECTED
+                          </Typography>
+                        )}
+                      </Box>
+                    }
+                    arrow
+                  >
+                    <Box sx={{ p: 0.5, fontSize: '0.72rem', overflow: 'hidden', cursor: 'pointer' }}>
+                      <Typography variant="caption" fontWeight="bold" display="block" noWrap>
+                        {props?.courseCode} {props?.sectionCode ? `• ${props.sectionCode}` : ''}
+                      </Typography>
+                      <Typography variant="caption" display="block" noWrap>
+                        {props?.facultyName}
+                      </Typography>
+                      <Typography variant="caption" display="block" noWrap sx={{ opacity: 0.9 }}>
+                        {props?.room || 'TBA'}
+                      </Typography>
+                    </Box>
+                  </Tooltip>
+                );
+              }}
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        <TableContainer component={Paper}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Day</TableCell>
+                <TableCell>Time</TableCell>
+                <TableCell>Course</TableCell>
+                <TableCell>Section</TableCell>
+                <TableCell>Faculty</TableCell>
+                <TableCell>Room</TableCell>
+                <TableCell>Load Type</TableCell>
+                <TableCell>Status</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {sortedTableEvents.map((event) => {
+                const props = event.extendedProps;
+                const dayName = DAY_NAMES[props?.dayOfWeek ?? new Date(event.start).getDay()] || '';
+                return (
+                  <TableRow
+                    key={event.id}
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => setSelectedEventDetails(event)}
+                  >
+                    <TableCell>{dayName}</TableCell>
+                    <TableCell>
+                      {formatTime12h(props?.startTime)} – {formatTime12h(props?.endTime)}
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight="medium">
+                        {props?.courseCode}
+                      </Typography>
+                      {props?.courseName && (
+                        <Typography variant="caption" color="text.secondary">
+                          {props.courseName}
+                        </Typography>
                       )}
-                    />
-                  )}
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <Controller
-                  name="courseId"
-                  control={control}
-                  rules={{ required: 'Course is required' }}
-                  render={({ field }) => (
-                    <Autocomplete
-                      {...field}
-                      options={courses}
-                      getOptionLabel={(option) => `${option.code} - ${option.name}`}
-                      onChange={(event, newValue) => {
-                        field.onChange(newValue?.id || '');
-                      }}
-                      renderInput={(params) => (
-                        <TextField
-                          {...params}
-                          label="Select Course"
-                          error={!!errors.courseId}
-                          helperText={errors.courseId?.message}
-                          fullWidth
-                        />
+                    </TableCell>
+                    <TableCell>{props?.sectionCode || '—'}</TableCell>
+                    <TableCell>{props?.facultyName}</TableCell>
+                    <TableCell>{props?.room || 'TBA'}</TableCell>
+                    <TableCell>
+                      <Chip
+                        label={props?.type}
+                        size="small"
+                        sx={{
+                          backgroundColor: getEventColor(props?.type || ''),
+                          color: '#fff',
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      {props?.hasConflict ? (
+                        <Chip label="Conflict" color="error" size="small" />
+                      ) : (
+                        <Chip label={props?.status || 'Approved'} color="success" size="small" variant="outlined" />
                       )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
+      {/* Class Details Dialog */}
+      <Dialog
+        open={Boolean(selectedEventDetails)}
+        onClose={() => setSelectedEventDetails(null)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Class Schedule Details</DialogTitle>
+        <DialogContent>
+          {selectedEventDetails?.extendedProps && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, pt: 1 }}>
+              {selectedEventDetails.extendedProps.hasConflict && (
+                <Alert severity="error">
+                  {selectedEventDetails.extendedProps.conflictDetails &&
+                  selectedEventDetails.extendedProps.conflictDetails.length > 0 ? (
+                    selectedEventDetails.extendedProps.conflictDetails.map((detail, idx) => (
+                      <Typography key={idx} variant="body2">
+                        {detail}
+                      </Typography>
+                    ))
+                  ) : (
+                    'Scheduling conflict detected for this class slot.'
+                  )}
+                </Alert>
+              )}
+              <Box>
+                <Typography variant="caption" color="text.secondary">
+                  Course
+                </Typography>
+                <Typography variant="subtitle1" fontWeight="bold">
+                  {selectedEventDetails.extendedProps.courseCode}
+                  {selectedEventDetails.extendedProps.courseName
+                    ? ` — ${selectedEventDetails.extendedProps.courseName}`
+                    : ''}
+                </Typography>
+              </Box>
+              <Divider />
+              <Grid container spacing={2}>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Faculty
+                  </Typography>
+                  <Typography variant="body2" fontWeight="medium">
+                    {selectedEventDetails.extendedProps.facultyName}
+                  </Typography>
+                </Grid>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Section
+                  </Typography>
+                  <Typography variant="body2" fontWeight="medium">
+                    {selectedEventDetails.extendedProps.sectionCode || 'N/A'}
+                  </Typography>
+                </Grid>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Day & Time
+                  </Typography>
+                  <Typography variant="body2" fontWeight="medium">
+                    {DAY_NAMES[selectedEventDetails.extendedProps.dayOfWeek ?? 1]},{' '}
+                    {formatTime12h(selectedEventDetails.extendedProps.startTime)} –{' '}
+                    {formatTime12h(selectedEventDetails.extendedProps.endTime)}
+                  </Typography>
+                </Grid>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Room
+                  </Typography>
+                  <Typography variant="body2" fontWeight="medium">
+                    {selectedEventDetails.extendedProps.room || 'TBA'}
+                  </Typography>
+                </Grid>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Term
+                  </Typography>
+                  <Typography variant="body2">
+                    {selectedEventDetails.extendedProps.semester || semester} Semester, AY{' '}
+                    {selectedEventDetails.extendedProps.academicYear || academicYear}
+                  </Typography>
+                </Grid>
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">
+                    Load Type
+                  </Typography>
+                  <Box mt={0.25}>
+                    <Chip
+                      label={selectedEventDetails.extendedProps.type}
+                      size="small"
+                      sx={{
+                        backgroundColor: getEventColor(selectedEventDetails.extendedProps.type),
+                        color: '#fff',
+                      }}
                     />
-                  )}
-                />
+                  </Box>
+                </Grid>
               </Grid>
-              <Grid item xs={12} md={6}>
-                <Controller
-                  name="type"
-                  control={control}
-                  rules={{ required: 'Load type is required' }}
-                  defaultValue="Regular"
-                  render={({ field }) => (
-                    <TextField
-                      {...field}
-                      fullWidth
-                      select
-                      label="Load Type"
-                      error={!!errors.type}
-                      helperText={errors.type?.message}
-                    >
-                      <MenuItem value="Regular">Regular</MenuItem>
-                      <MenuItem value="Extra">Extra</MenuItem>
-                      <MenuItem value="OJT">OJT/Practicum</MenuItem>
-                      <MenuItem value="Seminar">Seminar</MenuItem>
-                    </TextField>
-                  )}
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <Controller
-                  name="room"
-                  control={control}
-                  render={({ field }) => (
-                    <TextField
-                      {...field}
-                      fullWidth
-                      label="Room (Optional)"
-                    />
-                  )}
-                />
-              </Grid>
-            </Grid>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setOpenDialog(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" color="primary">
-              Create Assignment
-            </Button>
-          </DialogActions>
-        </form>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSelectedEventDetails(null)}>Close</Button>
+        </DialogActions>
       </Dialog>
-    </DndProvider>
+    </Box>
   );
 };
 

@@ -55,6 +55,7 @@ export interface SectionFilters {
   academicYear?: string;
   courseId?: string;
   facultyId?: string;
+  sectionCode?: string;
   status?: string;
   unassigned?: string;
   hasConflicts?: string;

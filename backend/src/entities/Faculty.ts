@@ -23,7 +23,7 @@ export class Faculty {
 
   @Column({
     type: 'enum',
-    enum: ['Regular', 'PartTime', 'Temporary', 'Designee', 'AdminFaculty'],
+    enum: ['Regular', 'PartTime', 'Temporary', 'Designee', 'AdminFaculty', 'FullTimePartTime'],
   })
   type!: FacultyType;
 

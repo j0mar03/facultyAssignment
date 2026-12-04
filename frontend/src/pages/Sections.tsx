@@ -39,13 +39,15 @@ import {
   Assignment as AssignmentIcon,
   Schedule as ScheduleIcon,
   Person as PersonIcon,
-  School as SchoolIcon,
-  Refresh as RefreshIcon
+  School as SchoolIcon
 } from '@mui/icons-material';
 import { sectionService } from '../services/sectionService';
 import { courseService } from '../services/courseService';
 import { facultyService } from '../services/facultyService';
 import SectionCalendar from '../components/SectionCalendar';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { useTerm } from '../context/TermContext';
+import toast from 'react-hot-toast';
 
 interface Section {
   id: string;
@@ -100,8 +102,10 @@ interface SectionsOverview {
 }
 
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const academicYearOptions = ['2024-2025', '2025-2026', '2026-2027', '2027-2028'];
 
 const Sections: React.FC = () => {
+  const { term } = useTerm();
   const [activeTab, setActiveTab] = useState(0);
   const [sections, setSections] = useState<Section[]>([]);
   const [overview, setOverview] = useState<SectionsOverview | null>(null);
@@ -110,9 +114,11 @@ const Sections: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [openDialog, setOpenDialog] = useState(false);
   const [editingSection, setEditingSection] = useState<Section | null>(null);
+  const [sectionToDelete, setSectionToDelete] = useState<string | null>(null);
+  const [deletingSection, setDeletingSection] = useState(false);
   const [filters, setFilters] = useState({
-    semester: 'First',
-    academicYear: '2025-2026',
+    semester: term.semester,
+    academicYear: term.academicYear,
     status: '',
     unassigned: false,
     hasConflicts: false,
@@ -120,6 +126,14 @@ const Sections: React.FC = () => {
     courseId: '',
     facultyId: ''
   });
+
+  useEffect(() => {
+    setFilters((prev) => ({
+      ...prev,
+      semester: term.semester,
+      academicYear: term.academicYear,
+    }));
+  }, [term.semester, term.academicYear]);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -159,6 +173,8 @@ const Sections: React.FC = () => {
       // Load sections with filters
       const sectionsResponse = await sectionService.getAllSections({
         ...filters,
+        semester: filters.semester || undefined,
+        academicYear: filters.academicYear || undefined,
         hasConflicts: filters.hasConflicts ? 'true' : undefined,
         unassigned: filters.unassigned ? 'true' : undefined,
         sectionCode: filters.sectionCode || undefined,
@@ -179,8 +195,8 @@ const Sections: React.FC = () => {
 
       // Load overview
       const overviewResponse = await sectionService.getSectionsOverview({
-        semester: filters.semester,
-        academicYear: filters.academicYear
+        semester: filters.semester || undefined,
+        academicYear: filters.academicYear || undefined
       });
       setOverview(overviewResponse);
 
@@ -213,12 +229,14 @@ const Sections: React.FC = () => {
       facultyId: '',
       status: 'Planning',
       classType: 'Regular',
-      semester: filters.semester,
-      academicYear: filters.academicYear,
+      semester: filters.semester || 'First',
+      academicYear: filters.academicYear || '2025-2026',
       maxStudents: 30,
       enrolledStudents: 0,
       room: '',
       isNightSection: false,
+      lectureHours: 0,
+      laboratoryHours: 0,
       notes: '',
       timeSlots: []
     });
@@ -299,18 +317,27 @@ const Sections: React.FC = () => {
       console.error('Error data:', error.response?.data);
       // Keep dialog open on error so user can see what happened
       const errorMessage = error.response?.data?.message || error.response?.data?.error || 'Error saving section. Check console for details.';
-      alert(errorMessage);
+      toast.error(errorMessage);
     }
   };
 
-  const handleDeleteSection = async (sectionId: string) => {
-    if (window.confirm('Are you sure you want to delete this section?')) {
-      try {
-        await sectionService.deleteSection(sectionId);
-        loadData();
-      } catch (error) {
-        console.error('Error deleting section:', error);
-      }
+  const handleDeleteSection = (sectionId: string) => {
+    setSectionToDelete(sectionId);
+  };
+
+  const confirmDeleteSection = async () => {
+    if (!sectionToDelete) return;
+    try {
+      setDeletingSection(true);
+      await sectionService.deleteSection(sectionToDelete);
+      loadData();
+      toast.success('Section deleted.');
+      setSectionToDelete(null);
+    } catch (error: any) {
+      console.error('Error deleting section:', error);
+      toast.error(error?.response?.data?.error || 'Failed to delete section');
+    } finally {
+      setDeletingSection(false);
     }
   };
 
@@ -557,31 +584,6 @@ const Sections: React.FC = () => {
       <Box sx={{ mb: 3 }}>
         <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
         <FormControl size="small" sx={{ minWidth: 120 }}>
-          <InputLabel>Semester</InputLabel>
-          <Select
-            value={filters.semester}
-            label="Semester"
-            onChange={(e) => setFilters({ ...filters, semester: e.target.value })}
-          >
-            <MenuItem value="First">First Semester</MenuItem>
-            <MenuItem value="Second">Second Semester</MenuItem>
-          </Select>
-        </FormControl>
-
-        <FormControl size="small" sx={{ minWidth: 150 }}>
-          <InputLabel>Academic Year</InputLabel>
-          <Select
-            value={filters.academicYear}
-            label="Academic Year"
-            onChange={(e) => setFilters({ ...filters, academicYear: e.target.value })}
-          >
-            <MenuItem value="2024-2025">2024-2025</MenuItem>
-            <MenuItem value="2025-2026">2025-2026</MenuItem>
-            <MenuItem value="2026-2027">2026-2027</MenuItem>
-          </Select>
-        </FormControl>
-        
-        <FormControl size="small" sx={{ minWidth: 120 }}>
           <InputLabel>Status</InputLabel>
           <Select
             value={filters.status}
@@ -635,7 +637,7 @@ const Sections: React.FC = () => {
             <MenuItem value="">All Faculty</MenuItem>
             {faculty.map(f => (
               <MenuItem key={f.id} value={f.id}>
-                {f.fullName || `${f.firstName} ${f.lastName}`}
+                {f.fullName || `${f.firstName} ${f.lastName}`} ({Number(f.currentRegularLoad || 0) + Number(f.currentExtraLoad || 0)}h)
               </MenuItem>
             ))}
           </Select>
@@ -814,6 +816,43 @@ const Sections: React.FC = () => {
         Manage class sections, detect scheduling conflicts, and track faculty assignments
       </Typography>
 
+      {/* Term Filter (Applies to Overview, Weekly Calendar, and Sections List) */}
+      <Card sx={{ mb: 3 }}>
+        <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Typography variant="subtitle2" color="text.secondary">
+              Filter Term:
+            </Typography>
+            <FormControl size="small" sx={{ minWidth: 160 }}>
+              <InputLabel>Semester</InputLabel>
+              <Select
+                value={filters.semester}
+                label="Semester"
+                onChange={(e) => setFilters({ ...filters, semester: e.target.value })}
+              >
+                <MenuItem value="">All Semesters</MenuItem>
+                <MenuItem value="First">First Semester</MenuItem>
+                <MenuItem value="Second">Second Semester</MenuItem>
+                <MenuItem value="Summer">Summer</MenuItem>
+              </Select>
+            </FormControl>
+            <FormControl size="small" sx={{ minWidth: 170 }}>
+              <InputLabel>Academic Year</InputLabel>
+              <Select
+                value={filters.academicYear}
+                label="Academic Year"
+                onChange={(e) => setFilters({ ...filters, academicYear: e.target.value })}
+              >
+                <MenuItem value="">All Academic Years</MenuItem>
+                {academicYearOptions.map((year) => (
+                  <MenuItem key={year} value={year}>{year}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
+        </CardContent>
+      </Card>
+
       <Tabs value={activeTab} onChange={(_, newValue) => setActiveTab(newValue)} sx={{ mb: 3 }}>
         <Tab label="Overview" icon={<SchoolIcon />} />
         <Tab label="Weekly Calendar" icon={<ScheduleIcon />} />
@@ -830,12 +869,11 @@ const Sections: React.FC = () => {
           {activeTab === 1 && (
             <SectionCalendar 
               sections={sections}
-              onSectionClick={(section) => {
-                // For calendar view, let SectionCalendar handle the click logic
-                // It will open assignment dialog for unassigned sections
-                // and details dialog for assigned sections
+              readOnly
+              showSummary={false}
+              onSectionClick={() => {
+                // Read-only details view handled by SectionCalendar
               }}
-              onSectionAssign={handleEditSection}
               onSectionUpdate={loadData}
             />
           )}
@@ -883,9 +921,9 @@ const Sections: React.FC = () => {
                   label="Academic Year"
                   onChange={(e) => setFormData({ ...formData, academicYear: e.target.value })}
                 >
-                  <MenuItem value="2024-2025">2024-2025</MenuItem>
-                  <MenuItem value="2025-2026">2025-2026</MenuItem>
-                  <MenuItem value="2026-2027">2026-2027</MenuItem>
+                  {academicYearOptions.map((year) => (
+                    <MenuItem key={year} value={year}>{year}</MenuItem>
+                  ))}
                 </Select>
               </FormControl>
             </Grid>
@@ -918,7 +956,7 @@ const Sections: React.FC = () => {
                     <MenuItem key={f.id} value={f.id} sx={{ py: 2 }}>
                       <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', width: '100%' }}>
                         <Typography variant="body1" fontWeight="bold" sx={{ fontSize: '1rem' }}>
-                          {f.fullName || `${f.firstName} ${f.lastName}`}
+                          {f.fullName || `${f.firstName} ${f.lastName}`} — {Number(f.currentRegularLoad || 0) + Number(f.currentExtraLoad || 0)}h
                         </Typography>
                         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mt: 0.25 }}>
                           <Typography variant="caption" sx={{ 
@@ -1152,6 +1190,17 @@ const Sections: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(sectionToDelete)}
+        title="Delete Section"
+        message="Are you sure you want to delete this section? This action cannot be undone."
+        confirmText="Delete"
+        confirmColor="error"
+        loading={deletingSection}
+        onConfirm={confirmDeleteSection}
+        onCancel={() => setSectionToDelete(null)}
+      />
     </Box>
   );
 };

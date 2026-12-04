@@ -44,6 +44,7 @@ coverage/
 # Database
 *.sqlite
 *.sqlite3
+*.sql
 
 # Temporary files
 tmp/

@@ -9,22 +9,23 @@ import {
   diplomaProgramCatalog,
 } from '../config/diplomaPrograms';
 import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
+import { findCoursesWithYearFallback } from '../utils/courseCatalog';
 
 export class CourseController {
   private courseRepo = AppDataSource.getRepository(Course);
 
   getAll = async (req: Request, res: Response) => {
     try {
-      const { semester, academicYear, program, department } = req.query;
-      const where: any = { isActive: true };
+      const { semester, academicYear, program, department, strictAcademicYear } = req.query;
       const currentUser = (req as AuthRequest).user;
-      
-      if (semester) where.semester = semester;
-      if (academicYear) where.academicYear = academicYear;
-      if (program) where.program = program;
-      if (department) where.department = department;
-      
-      const courses = await this.courseRepo.find({ where });
+
+      const courses = await findCoursesWithYearFallback(this.courseRepo, {
+        semester: semester ? String(semester) : undefined,
+        academicYear: academicYear ? String(academicYear) : undefined,
+        program: program ? String(program) : undefined,
+        department: department ? String(department) : undefined,
+        strictAcademicYear: strictAcademicYear === 'true',
+      });
       const visibleCourses = isScopedChair(currentUser)
         ? courses.filter(course =>
             canAccessDepartment(currentUser, course.department) ||
@@ -118,11 +119,9 @@ export class CourseController {
 
   getBySemester = async (req: Request, res: Response) => {
     try {
-      const courses = await this.courseRepo.find({
-        where: {
-          semester: req.params.semester,
-          academicYear: req.params.year,
-        },
+      const courses = await findCoursesWithYearFallback(this.courseRepo, {
+        semester: req.params.semester,
+        academicYear: req.params.year,
       });
       res.json(courses);
     } catch (error) {

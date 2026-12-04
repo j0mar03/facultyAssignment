@@ -1,38 +1,31 @@
-version: '3.8'
-
 services:
-  postgres:
-    image: postgres:15-alpine  # Use Alpine for smaller size
-    container_name: faculty_load_postgres_prod
-    environment:
-      POSTGRES_DB: faculty_load_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${DB_PASSWORD}  # From .env
-    volumes:
-      - postgres_data_prod:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/init.sql
+  faculty-load-db:
+    image: postgres:16-alpine
+    container_name: faculty-load-db
     restart: unless-stopped
-    networks:
-      - faculty_network
-    # Resource limits for small VPS
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 512M
-        reservations:
-          cpus: '0.25'
-          memory: 256M
-    # Health check
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_DB: ${DB_NAME:-faculty_load_db}
+    volumes:
+      - faculty_load_pgdata:/var/lib/postgresql/data
+    mem_limit: 256m
+
+  faculty-load-api:
+    image: node:20-alpine
+    container_name: faculty-load-api
+    restart: unless-stopped
+    working_dir: /app
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend:/app
+    command: sh -c "npm ci --omit=dev && node dist/server.js"
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      - faculty-load-db
+    mem_limit: 256m
 
 volumes:
-  postgres_data_prod:
-
-networks:
-  faculty_network:
-    driver: bridge
+  faculty_load_pgdata:

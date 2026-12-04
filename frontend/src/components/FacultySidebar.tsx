@@ -41,14 +41,14 @@ interface Faculty {
   firstName: string;
   lastName: string;
   fullName: string;
-  type: 'Regular' | 'Part-Time' | 'Temporary' | 'Designee';
+  type: 'Regular' | 'PartTime' | 'Part-Time' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
   currentRegularLoad: number;
   currentExtraLoad: number;
-  maxRegularLoad: number;
-  maxExtraLoad: number;
-  hasITEESRestriction: boolean;
+  maxRegularLoad?: number;
+  maxExtraLoad?: number;
+  hasITEESRestriction?: boolean;
   isActive: boolean;
   profilePicture?: string;
   specialization?: string;
@@ -96,12 +96,13 @@ const DraggableFacultyCard: React.FC<{
       case 'Temporary': return theme.palette.info.main;
       case 'Designee': return theme.palette.success.main;
       case 'AdminFaculty': return theme.palette.warning.main;
+      case 'FullTimePartTime': return theme.palette.info.main;
       default: return theme.palette.grey[500];
     }
   };
 
-  const regularLoadPercentage = getLoadPercentage(faculty.currentRegularLoad, faculty.maxRegularLoad);
-  const extraLoadPercentage = getLoadPercentage(faculty.currentExtraLoad, faculty.maxExtraLoad);
+  const regularLoadPercentage = getLoadPercentage(faculty.currentRegularLoad, faculty.maxRegularLoad ?? 0);
+  const extraLoadPercentage = getLoadPercentage(faculty.currentExtraLoad, faculty.maxExtraLoad ?? 0);
 
   return (
     <div ref={drag}>
@@ -192,7 +193,7 @@ const DraggableFacultyCard: React.FC<{
               </Box>
 
               {/* Extra Load */}
-              {faculty.maxExtraLoad > 0 && (
+              {(faculty.maxExtraLoad ?? 0) > 0 && (
                 <Box>
                   <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>
                     <Typography variant="caption" color="text.secondary">

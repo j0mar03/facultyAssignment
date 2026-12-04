@@ -6,13 +6,18 @@ export interface Faculty {
   firstName: string;
   lastName: string;
   email: string;
-  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee';
+  type: 'Regular' | 'PartTime' | 'Part-Time' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
   isActive: boolean;
   preferences?: any[];
   currentRegularLoad: number;
   currentExtraLoad: number;
+  maxRegularLoad?: number;
+  maxExtraLoad?: number;
+  hasITEESRestriction?: boolean;
+  profilePicture?: string;
+  specialization?: string;
   consecutiveLowRatings: number;
   fullName: string;
   assignments?: any[];
@@ -25,7 +30,7 @@ export interface CreateFacultyData {
   firstName: string;
   lastName: string;
   email: string;
-  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee';
+  type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
   college: string;
 }

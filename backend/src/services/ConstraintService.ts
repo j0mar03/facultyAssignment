@@ -11,6 +11,7 @@ export class ConstraintService {
     Temporary: { regular: 21, extra: 9 },
     Designee: { regular: 9, extra: 6 },
     AdminFaculty: { regular: 0, extra: 15 }, // All load is extra (part-time hours)
+    FullTimePartTime: { regular: 24, extra: 0 }, // Full Time-Part Time (24h load)
   };
 
   private static readonly ITEES_LOAD_MATRIX = {
@@ -51,17 +52,38 @@ export class ConstraintService {
     const loadLimits = this.LOAD_LIMITS[faculty.type];
     const currentLoad = this.calculateCurrentLoad(faculty, existingAssignments);
 
-    if (actualLoadType === 'Regular' && currentLoad.regular + course.contactHours > loadLimits.regular) {
+    const addedHours = Number(course.contactHours || 0);
+
+    if (actualLoadType === 'Regular' && currentLoad.regular + addedHours > loadLimits.regular) {
       return {
         valid: false,
-        reason: `Regular load limit exceeded. Current: ${currentLoad.regular}, Limit: ${loadLimits.regular}`,
+        reason: `Regular load limit exceeded. Current: ${currentLoad.regular}h, Adding: ${addedHours}h, Limit: ${loadLimits.regular}h`,
       };
     }
 
-    if (actualLoadType === 'Extra' && currentLoad.extra + course.contactHours > loadLimits.extra) {
+    if (actualLoadType === 'Extra' && currentLoad.extra + addedHours > loadLimits.extra) {
       return {
         valid: false,
-        reason: `Extra load limit exceeded. Current: ${currentLoad.extra}, Limit: ${loadLimits.extra}`,
+        reason: `Extra load limit exceeded. Current: ${currentLoad.extra}h, Adding: ${addedHours}h, Limit: ${loadLimits.extra}h`,
+      };
+    }
+
+    // Check time slot duration against required subject hours
+    const slotHours = this.getSlotDurationHours(timeSlot);
+    if (slotHours <= 0) {
+      return {
+        valid: false,
+        reason: 'End time must be after start time.',
+      };
+    }
+
+    const requiredHours =
+      Number(course.contactHours) ||
+      Number(course.lectureHours || 0) + Number(course.laboratoryHours || 0);
+    if (requiredHours > 0 && slotHours > requiredHours) {
+      return {
+        valid: false,
+        reason: `Assigned time (${slotHours}h) exceeds ${course.code} required hours (${requiredHours}h: Lec ${Number(course.lectureHours || 0)}h, Lab ${Number(course.laboratoryHours || 0)}h).`,
       };
     }
 
@@ -72,23 +94,26 @@ export class ConstraintService {
     }
 
     // Check for conflicts
-    const hasConflict = this.hasScheduleConflict(timeSlot, existingAssignments);
-    if (hasConflict) {
+    const conflict = this.findScheduleConflict(timeSlot, existingAssignments);
+    if (conflict) {
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayName = dayNames[conflict.timeSlot.dayOfWeek] || `Day ${conflict.timeSlot.dayOfWeek}`;
+      const conflictCourse = conflict.course?.code || 'another class';
+      const conflictSection = conflict.section || conflict.sectionEntity?.sectionCode || '';
+      const facultyName = faculty.fullName || `${faculty.firstName} ${faculty.lastName}`.trim();
       return {
         valid: false,
-        reason: 'Schedule conflict detected with existing assignments.',
-      };
-    }
-
-    // Check night class requirements
-    if (course.requiresNightSection && !this.isNightTimeSlot(timeSlot)) {
-      return {
-        valid: false,
-        reason: 'Course requires night section (4:30 PM - 9:00 PM).',
+        reason: `Schedule conflict detected with existing assignments: ${facultyName} already has ${conflictCourse}${conflictSection ? ` (${conflictSection})` : ''} on ${dayName} (${conflict.timeSlot.startTime}–${conflict.timeSlot.endTime})${conflict.room ? ` in Room ${conflict.room}` : ''}.`,
       };
     }
 
     return { valid: true };
+  }
+
+  private static getSlotDurationHours(timeSlot: TimeSlot): number {
+    const [startH, startM] = timeSlot.startTime.split(':').map(Number);
+    const [endH, endM] = timeSlot.endTime.split(':').map(Number);
+    return ((endH * 60 + endM) - (startH * 60 + startM)) / 60;
   }
 
   private static calculateCurrentLoad(
@@ -249,12 +274,14 @@ export class ConstraintService {
       }
     }
 
-    // Weekday extra load: Must include 4:30 PM - 9:00 PM slot
+    // Weekday extra load: Allowed 7:30 AM - 9:00 AM or 4:30 PM - 9:00 PM
     if (loadType === 'Extra') {
-      if (startHour < 16.5 || endHour > 21) {
+      const isMorningExtra = startHour >= 7.5 && endHour <= 9.0;
+      const isEveningExtra = startHour >= 16.5 && endHour <= 21.0;
+      if (!isMorningExtra && !isEveningExtra) {
         return {
           valid: false,
-          reason: 'Extra load must be within 4:30 PM - 9:00 PM on weekdays.',
+          reason: 'Extra load must be within 7:30 AM - 9:00 AM or 4:30 PM - 9:00 PM on weekdays.',
         };
       }
     }
@@ -262,11 +289,11 @@ export class ConstraintService {
     return { valid: true };
   }
 
-  private static hasScheduleConflict(
+  private static findScheduleConflict(
     newTimeSlot: TimeSlot,
     existingAssignments: Assignment[]
-  ): boolean {
-    return existingAssignments.some(assignment => {
+  ): Assignment | undefined {
+    return existingAssignments.find(assignment => {
       if (assignment.status === 'Completed') return false;
       
       const existingSlot = assignment.timeSlot;

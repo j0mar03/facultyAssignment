@@ -5,6 +5,9 @@ import { Course } from '../entities/Course';
 import { Assignment } from '../entities/Assignment';
 import { Section } from '../entities/Section';
 import { SchedulingService } from '../services/SchedulingService';
+import { findCoursesWithYearFallback } from '../utils/courseCatalog';
+import { AuthRequest } from '../middleware/auth';
+import { canAccessDepartment, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class ScheduleController {
   private facultyRepo = AppDataSource.getRepository(Faculty);
@@ -14,59 +17,76 @@ export class ScheduleController {
 
   getCalendar = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { semester, academicYear } = req.query;
-      
-      // Get all assigned sections with faculty and course information
-      const query = this.sectionRepo.createQueryBuilder('section')
-        .leftJoinAndSelect('section.faculty', 'faculty')
-        .leftJoinAndSelect('section.course', 'course')
-        .where('section.status = :status', { status: 'Assigned' })
-        .andWhere('section.isActive = :isActive', { isActive: true })
-        .andWhere('section.facultyId IS NOT NULL');
-      
+
+      const query = this.assignmentRepo
+        .createQueryBuilder('assignment')
+        .leftJoinAndSelect('assignment.faculty', 'faculty')
+        .leftJoinAndSelect('assignment.course', 'course')
+        .leftJoinAndSelect('assignment.sectionEntity', 'sectionEntity')
+        .where('assignment.status IN (:...statuses)', { statuses: ['Approved', 'Active'] })
+        .andWhere('assignment.facultyId IS NOT NULL');
+
       if (semester) {
-        query.andWhere('section.semester = :semester', { semester });
+        query.andWhere('assignment.semester = :semester', { semester });
       }
-      
+
       if (academicYear) {
-        query.andWhere('section.academicYear = :academicYear', { academicYear });
+        query.andWhere('assignment.academicYear = :academicYear', { academicYear });
       }
-      
-      const sections = await query.getMany();
-      
+
+      const rawAssignments = await query.getMany();
+      const assignments = isScopedChair(currentUser)
+        ? rawAssignments.filter(
+            (a) =>
+              canAccessDepartment(currentUser, a.course?.department) ||
+              canAccessProgram(currentUser, a.course?.program) ||
+              canAccessProgram(currentUser, a.section || a.sectionEntity?.sectionCode) ||
+              canAccessDepartment(currentUser, a.faculty?.department)
+          )
+        : rawAssignments;
       const events: any[] = [];
-      
-      sections.forEach(section => {
-        if (section.timeSlots && section.timeSlots.length > 0 && section.faculty) {
-          section.timeSlots.forEach(timeSlot => {
-            const event = {
-              id: `section-${section.id}-${timeSlot.dayOfWeek}-${timeSlot.startTime}`,
-              facultyId: section.facultyId,
-              facultyName: section.faculty?.firstName + ' ' + section.faculty?.lastName,
-              courseId: section.courseId,
-              courseCode: section.course.code,
-              courseName: section.course.name,
-              type: this.getSectionType(section),
-              room: section.room,
-              section: section.sectionCode,
-              sectionId: section.id,
-              start: this.getEventDateTime(timeSlot.dayOfWeek, timeSlot.startTime),
-              end: this.getEventDateTime(timeSlot.dayOfWeek, timeSlot.endTime),
-              title: `${section.course.code} (${section.sectionCode}) - ${section.faculty?.firstName} ${section.faculty?.lastName}`,
-              backgroundColor: this.getEventColor(this.getSectionType(section)),
-              extendedProps: {
-                sectionCode: section.sectionCode,
-                isNightSection: section.isNightSection,
-                enrolledStudents: section.enrolledStudents,
-                maxStudents: section.maxStudents,
-                classType: section.classType
-              }
-            };
-            events.push(event);
-          });
-        }
+
+      assignments.forEach((assignment) => {
+        if (!assignment.timeSlot || !assignment.faculty || !assignment.course) return;
+
+        const sectionCode = assignment.section || assignment.sectionEntity?.sectionCode || '';
+        const room = assignment.room || assignment.sectionEntity?.room || 'TBA';
+        const facultyName = `${assignment.faculty.firstName} ${assignment.faculty.lastName}`;
+        const loadType = assignment.isSubstitution ? 'Temporary' : assignment.type;
+
+        events.push({
+          id: assignment.id,
+          facultyId: assignment.facultyId,
+          facultyName,
+          courseId: assignment.courseId,
+          courseCode: assignment.course.code,
+          courseName: assignment.course.name,
+          type: loadType,
+          room,
+          section: sectionCode,
+          sectionId: assignment.sectionId,
+          semester: assignment.semester,
+          academicYear: assignment.academicYear,
+          status: assignment.status,
+          dayOfWeek: assignment.timeSlot.dayOfWeek,
+          startTime: assignment.timeSlot.startTime,
+          endTime: assignment.timeSlot.endTime,
+          start: this.getEventDateTime(assignment.timeSlot.dayOfWeek, assignment.timeSlot.startTime),
+          end: this.getEventDateTime(assignment.timeSlot.dayOfWeek, assignment.timeSlot.endTime),
+          title: `${assignment.course.code} (${sectionCode || 'No Section'}) - ${facultyName}`,
+          backgroundColor: this.getEventColor(loadType),
+          extendedProps: {
+            sectionCode,
+            isNightSection: Number(String(assignment.timeSlot.startTime).split(':')[0]) >= 18,
+            enrolledStudents: assignment.sectionEntity?.enrolledStudents ?? 0,
+            maxStudents: assignment.sectionEntity?.maxStudents ?? 0,
+            classType: assignment.sectionEntity?.classType,
+          },
+        });
       });
-      
+
       res.json(events);
     } catch (error) {
       console.error('Calendar error:', error);
@@ -77,9 +97,10 @@ export class ScheduleController {
   private getEventColor(type: string): string {
     const colors = {
       Regular: '#1976d2',
-      Extra: '#ff9800', 
+      Extra: '#ff9800',
+      Temporary: '#9c27b0',
       OJT: '#4caf50',
-      Seminar: '#9c27b0',
+      Seminar: '#00897b',
     };
     return colors[type as keyof typeof colors] || '#757575';
   }
@@ -93,8 +114,9 @@ export class ScheduleController {
         relations: ['iteesHistory'],
       });
       
-      const courses = await this.courseRepo.find({
-        where: { semester, academicYear, isActive: true },
+      const courses = await findCoursesWithYearFallback(this.courseRepo, {
+        semester,
+        academicYear,
       });
       
       const existingAssignments = await this.assignmentRepo.find({
@@ -117,179 +139,107 @@ export class ScheduleController {
 
   checkConflicts = async (req: Request, res: Response) => {
     try {
+      const currentUser = (req as AuthRequest).user;
       const { semester, academicYear } = req.query;
-      const conflicts = [];
-      
-      // Check conflicts in sections (primary source for calendar)
-      // Group by semester and academic year to only check conflicts within the same term
-      const query = this.sectionRepo.createQueryBuilder('section')
-        .leftJoinAndSelect('section.faculty', 'faculty')
-        .leftJoinAndSelect('section.course', 'course')
-        .where('section.facultyId IS NOT NULL')
-        .andWhere('section.isActive = :isActive', { isActive: true })
-        .andWhere('section.status = :status', { status: 'Assigned' });
-      
-      if (semester) {
-        query.andWhere('section.semester = :semester', { semester });
-      }
-      
-      if (academicYear) {
-        query.andWhere('section.academicYear = :academicYear', { academicYear });
-      }
-      
-      const sections = await query.getMany();
-      
-      // Since we already filtered by term in the query, we don't need to group by term anymore
-      // but the original code had grouping logic. I will simplify it to use the fetched sections.
-      
-      // Check conflicts within the fetched sections
-      for (let i = 0; i < sections.length; i++) {
-        for (let j = i + 1; j < sections.length; j++) {
-          const s1 = sections[i];
-          const s2 = sections[j];
-          
-          // Same semester and year is already guaranteed by the query
-          
-          // Skip if same section
-          if (s1.id === s2.id) continue;
-          
-          // Faculty conflict: Same faculty, different courses/sections, overlapping time
-          if (s1.facultyId === s2.facultyId && 
-              s1.courseId !== s2.courseId && 
-              s1.timeSlots && s2.timeSlots) {
-            
-            for (const slot1 of s1.timeSlots) {
-              for (const slot2 of s2.timeSlots) {
-                if (slot1.dayOfWeek === slot2.dayOfWeek) {
-                  const start1 = this.timeToMinutes(slot1.startTime);
-                  const end1 = this.timeToMinutes(slot1.endTime);
-                  const start2 = this.timeToMinutes(slot2.startTime);
-                  const end2 = this.timeToMinutes(slot2.endTime);
-                  
-                  if (start1 < end2 && start2 < end1) {
-                    conflicts.push({
-                      faculty: s1.faculty?.fullName || `${s1.faculty?.firstName} ${s1.faculty?.lastName}`,
-                      course1: s1.course.code,
-                      course2: s2.course.code,
-                      section1: s1.sectionCode,
-                      section2: s2.sectionCode,
-                      day: slot1.dayOfWeek,
-                      time1: `${slot1.startTime}-${slot1.endTime}`,
-                      time2: `${slot2.startTime}-${slot2.endTime}`,
-                      type: 'faculty',
-                      semester: s1.semester,
-                      academicYear: s1.academicYear,
-                    });
-                  }
-                }
-              }
-            }
-          }
-          
-          // Room conflict: Same room, different sections, overlapping time
-          if (s1.room && s2.room && 
-              s1.room.trim() === s2.room.trim() && 
-              s1.id !== s2.id && 
-              s1.timeSlots && s2.timeSlots) {
-            
-            for (const slot1 of s1.timeSlots) {
-              for (const slot2 of s2.timeSlots) {
-                if (slot1.dayOfWeek === slot2.dayOfWeek) {
-                  const start1 = this.timeToMinutes(slot1.startTime);
-                  const end1 = this.timeToMinutes(slot1.endTime);
-                  const start2 = this.timeToMinutes(slot2.startTime);
-                  const end2 = this.timeToMinutes(slot2.endTime);
-                  
-                  if (start1 < end2 && start2 < end1) {
-                    conflicts.push({
-                      faculty: `Room: ${s1.room}`,
-                      course1: s1.course.code,
-                      course2: s2.course.code,
-                      section1: s1.sectionCode,
-                      section2: s2.sectionCode,
-                      room: s1.room,
-                      day: slot1.dayOfWeek,
-                      time1: `${slot1.startTime}-${slot1.endTime}`,
-                      time2: `${slot2.startTime}-${slot2.endTime}`,
-                      type: 'room',
-                      semester: s1.semester,
-                      academicYear: s1.academicYear,
-                    });
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      
-      // Also check assignments
-      const assignmentQuery = this.assignmentRepo.createQueryBuilder('assignment')
+      const conflicts: any[] = [];
+
+      const assignmentQuery = this.assignmentRepo
+        .createQueryBuilder('assignment')
         .leftJoinAndSelect('assignment.faculty', 'faculty')
         .leftJoinAndSelect('assignment.course', 'course')
-        .where('assignment.status = :status', { status: 'Active' });
-      
+        .leftJoinAndSelect('assignment.sectionEntity', 'sectionEntity')
+        .where('assignment.status IN (:...statuses)', { statuses: ['Approved', 'Active'] })
+        .andWhere('assignment.facultyId IS NOT NULL');
+
       if (semester) {
         assignmentQuery.andWhere('assignment.semester = :semester', { semester });
       }
-      
+
       if (academicYear) {
         assignmentQuery.andWhere('assignment.academicYear = :academicYear', { academicYear });
       }
-      
-      const assignments = await assignmentQuery.getMany();
-      
-      // Only check assignments that are in different courses (same logic as sections)
+
+      const rawAssignments = await assignmentQuery.getMany();
+      const assignments = isScopedChair(currentUser)
+        ? rawAssignments.filter(
+            (a) =>
+              canAccessDepartment(currentUser, a.course?.department) ||
+              canAccessProgram(currentUser, a.course?.program) ||
+              canAccessProgram(currentUser, a.section || a.sectionEntity?.sectionCode) ||
+              canAccessDepartment(currentUser, a.faculty?.department)
+          )
+        : rawAssignments;
+
+      const normalizeRoom = (r?: string | null) => String(r || '').trim().toUpperCase();
+
       for (let i = 0; i < assignments.length; i++) {
         for (let j = i + 1; j < assignments.length; j++) {
           const a1 = assignments[i];
           const a2 = assignments[j];
-          
-          // Must be same faculty, different courses, same semester/academic year
-          if (a1.facultyId === a2.facultyId && 
-              a1.courseId !== a2.courseId &&
-              a1.semester === a2.semester &&
-              a1.academicYear === a2.academicYear &&
-              a1.timeSlot && a2.timeSlot &&
-              a1.timeSlot.dayOfWeek === a2.timeSlot.dayOfWeek) {
-            
-            const start1 = this.timeToMinutes(a1.timeSlot.startTime);
-            const end1 = this.timeToMinutes(a1.timeSlot.endTime);
-            const start2 = this.timeToMinutes(a2.timeSlot.startTime);
-            const end2 = this.timeToMinutes(a2.timeSlot.endTime);
-            
-            // Check for actual time overlap
-            if (start1 < end2 && start2 < end1) {
-              conflicts.push({
-                faculty: a1.faculty?.fullName || 'Unknown',
-                course1: a1.course?.code || 'Unknown',
-                course2: a2.course?.code || 'Unknown',
-                day: a1.timeSlot.dayOfWeek,
-                time1: `${a1.timeSlot.startTime}-${a1.timeSlot.endTime}`,
-                time2: `${a2.timeSlot.startTime}-${a2.timeSlot.endTime}`,
-                type: 'faculty',
-                semester: a1.semester,
-                academicYear: a1.academicYear,
-              });
-            }
+
+          if (a1.id === a2.id) continue;
+          if (a1.semester !== a2.semester || a1.academicYear !== a2.academicYear) continue;
+          if (!a1.timeSlot || !a2.timeSlot) continue;
+          if (a1.timeSlot.dayOfWeek !== a2.timeSlot.dayOfWeek) continue;
+
+          const start1 = this.timeToMinutes(a1.timeSlot.startTime);
+          const end1 = this.timeToMinutes(a1.timeSlot.endTime);
+          const start2 = this.timeToMinutes(a2.timeSlot.startTime);
+          const end2 = this.timeToMinutes(a2.timeSlot.endTime);
+
+          if (!(start1 < end2 && start2 < end1)) continue;
+
+          const section1 = a1.section || a1.sectionEntity?.sectionCode || '';
+          const section2 = a2.section || a2.sectionEntity?.sectionCode || '';
+          const room1 = a1.room || a1.sectionEntity?.room || '';
+          const room2 = a2.room || a2.sectionEntity?.room || '';
+          const faculty1 = a1.faculty ? `${a1.faculty.firstName} ${a1.faculty.lastName}` : 'Unknown';
+          const faculty2 = a2.faculty ? `${a2.faculty.firstName} ${a2.faculty.lastName}` : 'Unknown';
+
+          // Faculty conflict: same faculty, overlapping day/time
+          if (a1.facultyId && a1.facultyId === a2.facultyId) {
+            conflicts.push({
+              assignment1Id: a1.id,
+              assignment2Id: a2.id,
+              faculty: faculty1,
+              course1: a1.course?.code || 'Unknown',
+              course2: a2.course?.code || 'Unknown',
+              section1,
+              section2,
+              day: a1.timeSlot.dayOfWeek,
+              time1: `${a1.timeSlot.startTime}-${a1.timeSlot.endTime}`,
+              time2: `${a2.timeSlot.startTime}-${a2.timeSlot.endTime}`,
+              type: 'faculty',
+              semester: a1.semester,
+              academicYear: a1.academicYear,
+            });
+          }
+
+          // Room conflict: same non-TBA room, overlapping day/time
+          const normRoom1 = normalizeRoom(room1);
+          const normRoom2 = normalizeRoom(room2);
+          if (normRoom1 && normRoom1 !== 'TBA' && normRoom1 === normRoom2) {
+            conflicts.push({
+              assignment1Id: a1.id,
+              assignment2Id: a2.id,
+              faculty: `Room ${room1} (${faculty1} / ${faculty2})`,
+              course1: a1.course?.code || 'Unknown',
+              course2: a2.course?.code || 'Unknown',
+              section1,
+              section2,
+              room: room1,
+              day: a1.timeSlot.dayOfWeek,
+              time1: `${a1.timeSlot.startTime}-${a1.timeSlot.endTime}`,
+              time2: `${a2.timeSlot.startTime}-${a2.timeSlot.endTime}`,
+              type: 'room',
+              semester: a1.semester,
+              academicYear: a1.academicYear,
+            });
           }
         }
       }
-      
-      // Remove duplicates - conflicts are unique if they have same faculty/room, courses, day, and times
-      const uniqueConflicts = conflicts.filter((conflict, index, self) =>
-        index === self.findIndex((c) => 
-          c.faculty === conflict.faculty &&
-          ((c.course1 === conflict.course1 && c.course2 === conflict.course2) ||
-           (c.course1 === conflict.course2 && c.course2 === conflict.course1)) &&
-          c.day === conflict.day &&
-          c.time1 === conflict.time1 &&
-          c.time2 === conflict.time2 &&
-          c.type === conflict.type
-        )
-      );
-      
-      res.json({ conflicts: uniqueConflicts });
+
+      res.json({ conflicts });
     } catch (error) {
       console.error('Conflict check error:', error);
       res.status(500).json({ error: 'Failed to check conflicts' });
@@ -339,7 +289,7 @@ export class ScheduleController {
       
       const events = assignments.map(assignment => ({
         id: assignment.id,
-        facultyName: assignment.faculty.fullName,
+        facultyName: assignment.faculty?.fullName || 'Unassigned',
         courseCode: assignment.course.code,
         type: assignment.type,
         start: this.getEventDateTime(assignment.timeSlot.dayOfWeek, assignment.timeSlot.startTime),
@@ -400,6 +350,7 @@ export class ScheduleController {
         Temporary: { regular: 21, extra: 9 },
         Designee: { regular: 18, extra: 6 },
         AdminFaculty: { regular: 0, extra: 15 }, // All load is extra (part-time hours)
+        FullTimePartTime: { regular: 24, extra: 0 },
       };
       
       const limits = loadLimits[faculty.type as keyof typeof loadLimits] || { regular: 21, extra: 9 };
