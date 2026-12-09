@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { AppDataSource } from '../config/database';
+import { Assignment } from '../entities/Assignment';
 import { Faculty } from '../entities/Faculty';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -49,18 +50,96 @@ const getAssignmentHours = (a: any): number => {
 
 export class IntegrationController {
   private facultyRepo = AppDataSource.getRepository(Faculty);
+  private assignmentRepo = AppDataSource.getRepository(Assignment);
+
+  private verifyApiKey(req: Request, res: Response): boolean {
+    const configuredKey = process.env.PORTFOLIO_API_KEY;
+    if (!configuredKey) {
+      res.status(503).json({ error: 'PORTFOLIO_API_KEY is not configured on the server.' });
+      return false;
+    }
+
+    const providedKey = req.header('X-API-Key');
+    if (!providedKey || providedKey !== configuredKey) {
+      res.status(401).json({ error: 'Invalid or missing X-API-Key.' });
+      return false;
+    }
+
+    return true;
+  }
+
+  private async fetchFilteredRoomAssignments(req: Request) {
+    const semester = req.query.semester ? String(req.query.semester).trim() : '';
+    const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : '';
+    const roomFilter = req.query.room ? String(req.query.room).trim().toLowerCase() : '';
+    const dayParam = req.query.dayOfWeek !== undefined && req.query.dayOfWeek !== '' ? Number(req.query.dayOfWeek) : null;
+    const statusParam = req.query.status ? String(req.query.status) : 'Approved,Active';
+    const allowedStatuses = statusParam
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const qb = this.assignmentRepo
+      .createQueryBuilder('assignment')
+      .leftJoinAndSelect('assignment.faculty', 'faculty')
+      .leftJoinAndSelect('assignment.course', 'course')
+      .leftJoinAndSelect('assignment.sectionEntity', 'sectionEntity');
+
+    if (allowedStatuses.length > 0) {
+      qb.andWhere('assignment.status IN (:...statuses)', { statuses: allowedStatuses });
+    }
+    if (semester) {
+      qb.andWhere('assignment.semester = :semester', { semester });
+    }
+    if (academicYear) {
+      qb.andWhere('assignment.academicYear = :academicYear', { academicYear });
+    }
+
+    const assignments = await qb.getMany();
+
+    return assignments
+      .map((a) => {
+        const room = (a.room || a.sectionEntity?.room || '').trim();
+        const dayOfWeek = a.timeSlot?.dayOfWeek ?? 0;
+        const startTime = a.timeSlot?.startTime || '';
+        const endTime = a.timeSlot?.endTime || '';
+        return {
+          assignmentId: a.id,
+          room,
+          dayOfWeek,
+          dayName: DAY_NAMES[dayOfWeek] || '',
+          startTime,
+          endTime,
+          courseCode: a.course?.code || '',
+          courseName: a.course?.name || '',
+          section: a.section || a.sectionEntity?.sectionCode || '',
+          facultyName: a.faculty
+            ? a.faculty.fullName || `${a.faculty.firstName} ${a.faculty.lastName}`.trim()
+            : 'TBA',
+          facultyEmail: a.faculty?.email || null,
+          department: a.faculty?.department || a.course?.department || null,
+          semester: a.semester,
+          academicYear: a.academicYear,
+          status: a.status,
+        };
+      })
+      .filter((item) => {
+        if (!item.room || item.room.toUpperCase() === 'TBA') return false;
+        if (roomFilter && item.room.toLowerCase() !== roomFilter) return false;
+        if (dayParam !== null && !Number.isNaN(dayParam) && item.dayOfWeek !== dayParam) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const roomCmp = a.room.localeCompare(b.room);
+        if (roomCmp !== 0) return roomCmp;
+        if (a.dayOfWeek !== b.dayOfWeek) return a.dayOfWeek - b.dayOfWeek;
+        return a.startTime.localeCompare(b.startTime);
+      });
+  }
 
   getFacultyLoad = async (req: Request, res: Response) => {
     try {
-      const configuredKey = process.env.PORTFOLIO_API_KEY;
-      if (!configuredKey) {
-        return res.status(503).json({ error: 'PORTFOLIO_API_KEY is not configured on the server.' });
-      }
-
-      const providedKey = req.header('X-API-Key');
-      if (!providedKey || providedKey !== configuredKey) {
-        return res.status(401).json({ error: 'Invalid or missing X-API-Key.' });
-      }
+      if (!this.verifyApiKey(req, res)) return;
 
       const email = req.query.email ? String(req.query.email).trim().toLowerCase() : '';
       const semester = req.query.semester ? String(req.query.semester).trim() : '';
@@ -147,6 +226,44 @@ export class IntegrationController {
     } catch (error) {
       console.error('Integration getFacultyLoad error:', error);
       res.status(500).json({ error: 'Failed to fetch faculty teaching load' });
+    }
+  };
+
+  /**
+   * Return scheduled room assignments for external systems (e.g. Lab Utilization).
+   */
+  getRoomSchedules = async (req: Request, res: Response) => {
+    try {
+      if (!this.verifyApiKey(req, res)) return;
+
+      const schedules = await this.fetchFilteredRoomAssignments(req);
+      res.json({
+        count: schedules.length,
+        schedules,
+      });
+    } catch (error) {
+      console.error('Integration getRoomSchedules error:', error);
+      res.status(500).json({ error: 'Failed to fetch room schedules' });
+    }
+  };
+
+  /**
+   * Return distinct room names from scheduled assignments.
+   */
+  getRooms = async (req: Request, res: Response) => {
+    try {
+      if (!this.verifyApiKey(req, res)) return;
+
+      const schedules = await this.fetchFilteredRoomAssignments(req);
+      const rooms = Array.from(new Set(schedules.map((s) => s.room))).sort((a, b) => a.localeCompare(b));
+
+      res.json({
+        count: rooms.length,
+        rooms,
+      });
+    } catch (error) {
+      console.error('Integration getRooms error:', error);
+      res.status(500).json({ error: 'Failed to fetch rooms' });
     }
   };
 }

@@ -5,5 +5,7 @@ const router = Router();
 const controller = new IntegrationController();
 
 router.get('/faculty-load', controller.getFacultyLoad);
+router.get('/room-schedules', controller.getRoomSchedules);
+router.get('/rooms', controller.getRooms);
 
 export default router;
