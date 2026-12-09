@@ -6,7 +6,8 @@ import { Assignment } from '../entities/Assignment';
 import { ITEESRecord } from '../entities/ITEESRecord';
 import { Section } from '../entities/Section';
 import bcrypt from 'bcryptjs';
-import { DMET_CURRICULUM_COURSES, DMET_PROGRAM } from '../config/dmetCurriculum';
+import { DMET_CURRICULUM_COURSES, DMET_PROGRAM, type DmetCourseSeedItem } from '../config/dmetCurriculum';
+import { DEET_CURRICULUM_COURSES, DEET_PROGRAM } from '../config/deetCurriculum';
 
 export class DatabaseSeeder {
   static async seed() {
@@ -16,7 +17,8 @@ export class DatabaseSeeder {
       await this.seedUsers();
       await this.seedFaculty();
       await this.seedCourses();
-      await this.seedDmetCurriculum();
+      await this.seedProgramCurriculum(DMET_PROGRAM, DMET_CURRICULUM_COURSES, 'DMET');
+      await this.seedProgramCurriculum(DEET_PROGRAM, DEET_CURRICULUM_COURSES, 'DEET');
       await this.seedSections();
       await this.seedITEESRecords();
       await this.seedAssignments();
@@ -409,12 +411,16 @@ export class DatabaseSeeder {
     console.log('Faculty seeded successfully');
   }
 
-  private static async seedDmetCurriculum() {
+  private static async seedProgramCurriculum(
+    program: string,
+    courses: DmetCourseSeedItem[],
+    label: string
+  ) {
     const courseRepo = AppDataSource.getRepository(Course);
-    const existing = await courseRepo.find({ where: { program: DMET_PROGRAM } });
+    const existing = await courseRepo.find({ where: { program } });
     const existingKeys = new Set(existing.map((c) => `${c.code}::${c.semester}`));
 
-    const missing = DMET_CURRICULUM_COURSES.filter(
+    const missing = courses.filter(
       (item) => !existingKeys.has(`${item.code}::${item.semester}`)
     );
 
@@ -423,7 +429,7 @@ export class DatabaseSeeder {
     }
 
     await courseRepo.save(courseRepo.create(missing));
-    console.log(`Seeded ${missing.length} DMET curriculum course(s)`);
+    console.log(`Seeded ${missing.length} ${label} curriculum course(s)`);
   }
 
   private static async seedCourses() {
