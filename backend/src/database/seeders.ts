@@ -6,6 +6,7 @@ import { Assignment } from '../entities/Assignment';
 import { ITEESRecord } from '../entities/ITEESRecord';
 import { Section } from '../entities/Section';
 import bcrypt from 'bcryptjs';
+import { DMET_CURRICULUM_COURSES, DMET_PROGRAM } from '../config/dmetCurriculum';
 
 export class DatabaseSeeder {
   static async seed() {
@@ -15,6 +16,7 @@ export class DatabaseSeeder {
       await this.seedUsers();
       await this.seedFaculty();
       await this.seedCourses();
+      await this.seedDmetCurriculum();
       await this.seedSections();
       await this.seedITEESRecords();
       await this.seedAssignments();
@@ -405,6 +407,23 @@ export class DatabaseSeeder {
     }
 
     console.log('Faculty seeded successfully');
+  }
+
+  private static async seedDmetCurriculum() {
+    const courseRepo = AppDataSource.getRepository(Course);
+    const existing = await courseRepo.find({ where: { program: DMET_PROGRAM } });
+    const existingKeys = new Set(existing.map((c) => `${c.code}::${c.semester}`));
+
+    const missing = DMET_CURRICULUM_COURSES.filter(
+      (item) => !existingKeys.has(`${item.code}::${item.semester}`)
+    );
+
+    if (missing.length === 0) {
+      return;
+    }
+
+    await courseRepo.save(courseRepo.create(missing));
+    console.log(`Seeded ${missing.length} DMET curriculum course(s)`);
   }
 
   private static async seedCourses() {

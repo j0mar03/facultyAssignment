@@ -17,6 +17,10 @@ export const diplomaProgramCatalog: DiplomaProgramCatalogItem[] = [
     department: 'Electronics Engineering Department',
   },
   {
+    program: 'Diploma in Mechanical Engineering Technology',
+    department: 'Mechanical Engineering Department',
+  },
+  {
     program: 'Diploma in Mechanical Engineering',
     department: 'Mechanical Engineering Department',
   },
