@@ -8,6 +8,8 @@ import { Section } from '../entities/Section';
 import bcrypt from 'bcryptjs';
 import { DMET_CURRICULUM_COURSES, DMET_PROGRAM, type DmetCourseSeedItem } from '../config/dmetCurriculum';
 import { DEET_CURRICULUM_COURSES, DEET_PROGRAM } from '../config/deetCurriculum';
+import { DIT_CURRICULUM_COURSES, DIT_PROGRAM } from '../config/ditCurriculum';
+import { DOMT_CURRICULUM_COURSES, DOMT_PROGRAM } from '../config/domtCurriculum';
 
 export class DatabaseSeeder {
   static async seed() {
@@ -19,6 +21,8 @@ export class DatabaseSeeder {
       await this.seedCourses();
       await this.seedProgramCurriculum(DMET_PROGRAM, DMET_CURRICULUM_COURSES, 'DMET');
       await this.seedProgramCurriculum(DEET_PROGRAM, DEET_CURRICULUM_COURSES, 'DEET');
+      await this.seedProgramCurriculum(DIT_PROGRAM, DIT_CURRICULUM_COURSES, 'DIT');
+      await this.seedProgramCurriculum(DOMT_PROGRAM, DOMT_CURRICULUM_COURSES, 'DOMT');
       await this.seedSections();
       await this.seedITEESRecords();
       await this.seedAssignments();
