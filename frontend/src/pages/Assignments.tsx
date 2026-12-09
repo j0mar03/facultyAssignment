@@ -332,24 +332,16 @@ const Assignments: React.FC = () => {
     { value: 'Seminar', label: 'Seminar/Workshop' },
   ];
 
-  const timeSlots = [
-    { value: '07:30', label: '7:30 AM' },
-    { value: '09:00', label: '9:00 AM' },
-    { value: '10:30', label: '10:30 AM' },
-    { value: '12:00', label: '12:00 PM' },
-    { value: '13:00', label: '1:00 PM' },
-    { value: '14:00', label: '2:00 PM' },
-    { value: '14:30', label: '2:30 PM' },
-    { value: '15:00', label: '3:00 PM' },
-    { value: '16:00', label: '4:00 PM' },
-    { value: '16:30', label: '4:30 PM' },
-    { value: '17:00', label: '5:00 PM' },
-    { value: '18:00', label: '6:00 PM' },
-    { value: '19:00', label: '7:00 PM' },
-    { value: '19:30', label: '7:30 PM' },
-    { value: '20:00', label: '8:00 PM' },
-    { value: '21:00', label: '9:00 PM' },
-  ];
+  const timeSlots = Array.from({ length: (21 * 60 - (7 * 60 + 30)) / 30 + 1 }, (_, i) => {
+    const totalMinutes = 7 * 60 + 30 + i * 30;
+    const hours24 = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const value = `${String(hours24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    const period = hours24 >= 12 ? 'PM' : 'AM';
+    const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+    const label = `${hours12}:${String(minutes).padStart(2, '0')} ${period}`;
+    return { value, label };
+  });
 
   const availableTimeSlots = [...timeSlots];
   for (const slot of [{ startTime: watchedStartTime, endTime: watchedEndTime }, ...additionalTimeSlots]) {
