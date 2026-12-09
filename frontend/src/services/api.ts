@@ -44,8 +44,8 @@ export const login = async (email: string, password: string) => {
 };
 
 // Faculty API
-export const getFaculty = async () => {
-  const response = await api.get('/faculty');
+export const getFaculty = async (params?: { includeAll?: boolean }) => {
+  const response = await api.get('/faculty', { params });
   return response.data;
 };
 

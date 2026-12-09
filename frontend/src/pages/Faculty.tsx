@@ -56,6 +56,7 @@ interface Faculty {
   email: string;
   type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
+  secondaryDepartments?: string[];
   college: string;
   isActive: boolean;
   currentRegularLoad: number;
@@ -71,6 +72,7 @@ interface FacultyFormData {
   email: string;
   type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
+  secondaryDepartments?: string[];
   college: string;
 }
 
@@ -256,9 +258,12 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
     let regularLoad = 0;
     let extraLoad = 0;
     let temporaryLoad = 0;
+    const departmentBreakdown: Record<string, number> = {};
     for (const section of facultySections) {
       if (!section.faculty || section.faculty.id !== selectedFacultyId) continue;
       const hrs = computeSectionHours(section);
+      const courseDept = section.course?.department || selectedFaculty.department || 'Unassigned';
+      departmentBreakdown[courseDept] = (departmentBreakdown[courseDept] || 0) + hrs;
       const primarySlot = Array.isArray(section.timeSlots) ? section.timeSlots[0] : undefined;
       const loadCategory = classifySectionLoadType(section, primarySlot, selectedFaculty.type);
       if (loadCategory === 'Temporary') {
@@ -279,6 +284,7 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
       regularLoad,
       extraLoad,
       temporaryLoad,
+      departmentBreakdown,
       limit
     };
   };
@@ -349,6 +355,19 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
                           size="small"
                         />
                       </Box>
+                      {Object.keys(facultyLoad.departmentBreakdown || {}).length > 0 && (
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 1 }}>
+                          {Object.entries(facultyLoad.departmentBreakdown).map(([dept, hrs]) => (
+                            <Chip
+                              key={dept}
+                              label={`${dept}: ${hrs}h`}
+                              size="small"
+                              variant="outlined"
+                              color="primary"
+                            />
+                          ))}
+                        </Box>
+                      )}
                     </Grid>
                   </Grid>
                 </CardContent>
@@ -740,6 +759,7 @@ const Faculty: React.FC = () => {
       const assignments = await getAssignments({
         semester: selectedSemester,
         academicYear: selectedAcademicYear,
+        ...(selectedFacultyId ? { facultyId: selectedFacultyId, includeCrossDepartment: true } : {}),
       });
 
       const approvedSchedules = (assignments || [])
@@ -784,6 +804,7 @@ const Faculty: React.FC = () => {
         email: faculty.email,
         type: faculty.type,
         department: faculty.department,
+        secondaryDepartments: Array.isArray(faculty.secondaryDepartments) ? faculty.secondaryDepartments : [],
         college: faculty.college,
       });
     } else {
@@ -795,7 +816,8 @@ const Faculty: React.FC = () => {
         email: '',
         type: 'Regular',
         department: user?.managedDepartments?.[0] || user?.department || 'Department Of Computer And Electronics Engineering Technology',
-        college: 'College of Engineering',
+        secondaryDepartments: [],
+        college: 'Institute of Technology',
       });
     }
     setDialogOpen(true);
@@ -1282,7 +1304,7 @@ const Faculty: React.FC = () => {
                       {...field}
                       fullWidth
                       select
-                      label="Department"
+                      label="Primary Department"
                       error={!!errors.department}
                       helperText={errors.department?.message}
                       margin="normal"
@@ -1293,6 +1315,32 @@ const Faculty: React.FC = () => {
                         </MenuItem>
                       ))}
                     </TextField>
+                  )}
+                />
+              </Grid>
+
+              <Grid item xs={12}>
+                <Controller
+                  name="secondaryDepartments"
+                  control={control}
+                  render={({ field }) => (
+                    <FormControl fullWidth margin="normal">
+                      <InputLabel id="secondary-depts-label">Additional / Secondary Departments (Optional)</InputLabel>
+                      <Select
+                        {...field}
+                        labelId="secondary-depts-label"
+                        multiple
+                        value={field.value || []}
+                        label="Additional / Secondary Departments (Optional)"
+                        renderValue={(selected) => (selected as string[]).join(', ')}
+                      >
+                        {departments.map((dept) => (
+                          <MenuItem key={dept} value={dept}>
+                            {dept}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
                   )}
                 />
               </Grid>

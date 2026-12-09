@@ -30,6 +30,9 @@ export class Faculty {
   @Column()
   department!: string;
 
+  @Column('jsonb', { nullable: true, default: [] })
+  secondaryDepartments?: string[];
+
   @Column()
   college!: string;
 

@@ -139,3 +139,16 @@ export const canAccessProgram = (user: ScopedUser | undefined, program?: string 
   const normalizedProgram = getCanonicalProgram(program);
   return programs.some(item => getCanonicalProgram(item) === normalizedProgram);
 };
+
+export const canAccessFaculty = (
+  user: ScopedUser | undefined,
+  faculty?: { department?: string | null; secondaryDepartments?: string[] | null } | null
+): boolean => {
+  if (!isScopedChair(user)) return true;
+  if (!faculty) return false;
+  if (canAccessDepartment(user, faculty.department)) return true;
+  if (Array.isArray(faculty.secondaryDepartments)) {
+    return faculty.secondaryDepartments.some(dept => canAccessDepartment(user, dept));
+  }
+  return false;
+};

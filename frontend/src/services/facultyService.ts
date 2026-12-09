@@ -8,6 +8,7 @@ export interface Faculty {
   email: string;
   type: 'Regular' | 'PartTime' | 'Part-Time' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
+  secondaryDepartments?: string[];
   college: string;
   isActive: boolean;
   preferences?: any[];
@@ -32,6 +33,7 @@ export interface CreateFacultyData {
   email: string;
   type: 'Regular' | 'PartTime' | 'Temporary' | 'Designee' | 'AdminFaculty' | 'FullTimePartTime';
   department: string;
+  secondaryDepartments?: string[];
   college: string;
 }
 
@@ -57,8 +59,10 @@ export interface ITEESRecord {
 }
 
 class FacultyService {
-  async getAllFaculty(): Promise<Faculty[]> {
-    const response = await api.get('/faculty');
+  async getAllFaculty(includeAll = false): Promise<Faculty[]> {
+    const response = await api.get('/faculty', {
+      params: includeAll ? { includeAll: true } : undefined,
+    });
     return response.data;
   }
 

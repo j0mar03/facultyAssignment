@@ -6,7 +6,7 @@ import { Assignment } from '../entities/Assignment';
 import { Section } from '../entities/Section';
 import { ConstraintService } from '../services/ConstraintService';
 import { AuthRequest } from '../middleware/auth';
-import { canAccessDepartment, isScopedChair } from '../utils/accessScope';
+import { canAccessDepartment, canAccessFaculty, canAccessProgram, isScopedChair } from '../utils/accessScope';
 
 export class FacultyController {
   private facultyRepo = AppDataSource.getRepository(Faculty);
@@ -17,13 +17,34 @@ export class FacultyController {
   getAll = async (req: Request, res: Response) => {
     try {
       const currentUser = (req as AuthRequest).user;
+      const includeAll = req.query.includeAll === 'true';
       const faculty = await this.facultyRepo.find({
         relations: ['iteesHistory'],
         order: { lastName: 'ASC', firstName: 'ASC' },
       });
-      const visibleFaculty = isScopedChair(currentUser)
-        ? faculty.filter(member => canAccessDepartment(currentUser, member.department))
-        : faculty;
+
+      if (includeAll || !isScopedChair(currentUser)) {
+        return res.json(includeAll ? faculty.filter(member => member.isActive) : faculty);
+      }
+
+      // Include faculty whose primary/secondary department matches OR who already teach a course in this Chair's scope
+      const scopedAssignments = await this.assignmentRepo.find({
+        relations: ['course'],
+      });
+      const assignedFacultyIds = new Set(
+        scopedAssignments
+          .filter(
+            a =>
+              a.facultyId &&
+              (canAccessDepartment(currentUser, a.course?.department) ||
+                canAccessProgram(currentUser, a.course?.program))
+          )
+          .map(a => String(a.facultyId))
+      );
+
+      const visibleFaculty = faculty.filter(
+        member => canAccessFaculty(currentUser, member) || assignedFacultyIds.has(member.id)
+      );
       res.json(visibleFaculty);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch faculty' });
@@ -35,13 +56,18 @@ export class FacultyController {
       const currentUser = (req as AuthRequest).user;
       const faculty = await this.facultyRepo.findOne({
         where: { id: req.params.id },
-        relations: ['iteesHistory', 'assignments'],
+        relations: ['iteesHistory', 'assignments', 'assignments.course'],
       });
       
       if (!faculty) {
         return res.status(404).json({ error: 'Faculty not found' });
       }
-      if (isScopedChair(currentUser) && !canAccessDepartment(currentUser, faculty.department)) {
+      const teachesInChairScope = (faculty.assignments || []).some(
+        a =>
+          canAccessDepartment(currentUser, a.course?.department) ||
+          canAccessProgram(currentUser, a.course?.program)
+      );
+      if (isScopedChair(currentUser) && !canAccessFaculty(currentUser, faculty) && !teachesInChairScope) {
         return res.status(404).json({ error: 'Faculty not found' });
       }
       

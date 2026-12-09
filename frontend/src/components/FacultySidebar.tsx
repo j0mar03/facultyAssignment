@@ -269,7 +269,7 @@ const FacultySidebar: React.FC<FacultySidebarProps> = ({
   const loadFaculty = async () => {
     try {
       setLoading(true);
-      const data = await facultyService.getAllFaculty();
+      const data = await facultyService.getAllFaculty(true);
       setFaculty(data);
     } catch (error) {
       console.error('Failed to load faculty:', error);

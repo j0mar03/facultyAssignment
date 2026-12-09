@@ -549,7 +549,7 @@ const Assignments: React.FC = () => {
     return {
       ...f,
       termHours,
-      label: `${f.firstName} ${f.lastName} (${f.employeeId}) — ${termHours}h`,
+      label: `${f.firstName} ${f.lastName} (${f.employeeId}) — ${f.department} — ${termHours}h`,
       value: f.id,
     };
   });
@@ -663,7 +663,7 @@ const Assignments: React.FC = () => {
       const previousAcademicYear = getPreviousAcademicYear(filters.academicYear);
       const [assignmentsData, facultyData, coursesData, previousAssignmentsData, sectionsData, roomsData] = await Promise.all([
         getAssignments(filters),
-        getFaculty(),
+        getFaculty({ includeAll: true }),
         getCourses({ academicYear: filters.academicYear }),
         previousAcademicYear
           ? getAssignments({ semester: filters.semester, academicYear: previousAcademicYear }).catch(() => [])

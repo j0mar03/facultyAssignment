@@ -237,12 +237,13 @@ export class AssignmentController {
 
   getAll = async (req: Request, res: Response) => {
     try {
-      const { semester, academicYear } = req.query;
+      const { semester, academicYear, facultyId, includeCrossDepartment } = req.query;
       const currentUser = (req as AuthRequest).user;
       const where: any = {};
       
       if (semester) where.semester = semester;
       if (academicYear) where.academicYear = academicYear;
+      if (facultyId) where.facultyId = String(facultyId);
       
       const assignments = await this.assignmentRepo.find({
         where,
@@ -251,6 +252,12 @@ export class AssignmentController {
           createdAt: 'DESC'
         }
       });
+
+      // When querying a specific faculty member's cross-department load summary, return all their assignments
+      if (facultyId && includeCrossDepartment === 'true') {
+        return res.json(assignments);
+      }
+
       const visibleAssignments = isScopedChair(currentUser)
         ? assignments.filter(assignment =>
             canAccessDepartment(currentUser, assignment.course?.department) ||
