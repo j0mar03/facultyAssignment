@@ -58,6 +58,7 @@ import {
   updateAssignment,
   deleteAssignment,
   generateProposedAssignments,
+  getMissingCurriculumSubjects,
   getFaculty,
   getCourses,
   getRooms,
@@ -182,6 +183,8 @@ const Assignments: React.FC = () => {
   const [yearLevelFilter, setYearLevelFilter] = useState<string>('All');
   const [roomAssignments, setRoomAssignments] = useState<Assignment[]>([]);
   const [roomSections, setRoomSections] = useState<any[]>([]);
+  const [missingCurriculumSections, setMissingCurriculumSections] = useState<any[]>([]);
+  const [showMissingSubjects, setShowMissingSubjects] = useState<boolean>(true);
   const [programFilter, setProgramFilter] = useState<string>('All');
   const [courseFilter, setCourseFilter] = useState<string>('All');
   const [sectionFilter, setSectionFilter] = useState<string>('All');
@@ -663,7 +666,7 @@ const Assignments: React.FC = () => {
     try {
       setLoading(true);
       const previousAcademicYear = getPreviousAcademicYear(filters.academicYear);
-      const [assignmentsData, allRoomAssignmentsData, facultyData, coursesData, previousAssignmentsData, sectionsData, allRoomSectionsData, roomsData] = await Promise.all([
+      const [assignmentsData, allRoomAssignmentsData, facultyData, coursesData, previousAssignmentsData, sectionsData, allRoomSectionsData, roomsData, missingData] = await Promise.all([
         getAssignments(filters),
         getAssignments({ ...filters, includeAllRooms: true }).catch(() => null),
         getFaculty({ includeAll: true }),
@@ -674,6 +677,10 @@ const Assignments: React.FC = () => {
         sectionService.getAllSections().catch(() => []),
         sectionService.getAllSections({ includeAllRooms: true }).catch(() => null),
         getRooms().catch(() => []),
+        getMissingCurriculumSubjects({
+          semester: filters.semester,
+          academicYear: filters.academicYear,
+        }).catch(() => null),
       ]);
       setAssignments(assignmentsData);
       setRoomAssignments(allRoomAssignmentsData || assignmentsData);
@@ -683,6 +690,7 @@ const Assignments: React.FC = () => {
       setSections(sectionsData);
       setRoomSections(allRoomSectionsData || sectionsData);
       setRooms(roomsData);
+      setMissingCurriculumSections(missingData?.sections || []);
       setError('');
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to fetch data');
@@ -747,6 +755,39 @@ const Assignments: React.FC = () => {
     setValidationResult(null);
     setSelectedFaculty(null);
     setSelectedCourse(null);
+    setDialogOpen(true);
+  };
+
+  const handleAssignMissingSubject = (sectionCode: string, item: any) => {
+    const matchedCourse =
+      courses.find((c) => c.id === item.courseId) ||
+      courses.find(
+        (c) =>
+          c.code.trim().toUpperCase() === String(item.code || '').trim().toUpperCase() &&
+          (!c.semester || c.semester === filters.semester)
+      ) ||
+      null;
+
+    reset({
+      facultyId: '',
+      courseId: matchedCourse?.id || item.courseId || '',
+      type: 'Regular',
+      dayOfWeek: 1,
+      startTime: '09:00',
+      endTime: '12:00',
+      semester: filters.semester,
+      academicYear: filters.academicYear,
+      section: sectionCode,
+      room: 'TBA',
+      notes: '',
+    });
+    setAdditionalTimeSlots([]);
+    setIsServicingSubject(false);
+    setDialogError('');
+    setActiveStep(0);
+    setValidationResult(null);
+    setSelectedFaculty(null);
+    setSelectedCourse(matchedCourse);
     setDialogOpen(true);
   };
 
@@ -1230,6 +1271,95 @@ const Assignments: React.FC = () => {
           </Box>
         </CardContent>
       </Card>
+
+      {/* Curriculum-Based Missing Subject Suggestions per Section */}
+      {(() => {
+        const filteredMissingSections = missingCurriculumSections.filter((sec) => {
+          if (programFilter !== 'All' && sec.programKey !== programFilter && sec.program !== programFilter) {
+            return false;
+          }
+          if (yearLevelFilter !== 'All' && String(sec.yearLevel) !== yearLevelFilter) {
+            return false;
+          }
+          if (sectionFilter !== 'All' && sec.sectionCode !== sectionFilter) {
+            return false;
+          }
+          return true;
+        });
+
+        if (filteredMissingSections.length === 0) return null;
+
+        const totalMissingCount = filteredMissingSections.reduce(
+          (sum, sec) => sum + (sec.missingCount || 0),
+          0
+        );
+
+        return (
+          <Card sx={{ mb: 3, borderLeft: 4, borderLeftColor: 'warning.main' }}>
+            <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+              <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                <Box display="flex" alignItems="center" gap={1}>
+                  <WarningIcon color="warning" fontSize="small" />
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    Missing Curriculum Subjects ({totalMissingCount} across {filteredMissingSections.length} section{filteredMissingSections.length > 1 ? 's' : ''})
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    • {filters.semester} Semester {filters.academicYear} — click a subject to assign &amp; tag schedule
+                  </Typography>
+                </Box>
+                <Button size="small" onClick={() => setShowMissingSubjects((prev) => !prev)}>
+                  {showMissingSubjects ? 'Hide' : 'Show'}
+                </Button>
+              </Box>
+
+              {showMissingSubjects && (
+                <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                  {filteredMissingSections.map((sec) => (
+                    <Box
+                      key={sec.sectionCode}
+                      sx={{
+                        p: 1.25,
+                        borderRadius: 1,
+                        bgcolor: 'action.hover',
+                      }}
+                    >
+                      <Box display="flex" alignItems="center" gap={1} mb={0.75} flexWrap="wrap">
+                        <Typography variant="body2" fontWeight={700}>
+                          {sec.sectionCode}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={`${sec.missingCount} / ${sec.totalExpected} remaining`}
+                          color="warning"
+                          variant="outlined"
+                        />
+                      </Box>
+                      <Box display="flex" flexWrap="wrap" gap={0.75}>
+                        {(sec.missingSubjects || []).map((item: any) => (
+                          <Chip
+                            key={`${sec.sectionCode}::${item.code}`}
+                            size="small"
+                            clickable
+                            icon={<AddIcon />}
+                            color={item.status === 'Partial' ? 'warning' : 'error'}
+                            variant="outlined"
+                            label={
+                              item.status === 'Partial'
+                                ? `${item.code} — ${item.name} (${item.assignedHours}/${item.requiredHours}h, ${item.remainingHours}h left)`
+                                : `${item.code} — ${item.name} (${item.requiredHours}h)`
+                            }
+                            onClick={() => handleAssignMissingSubject(sec.sectionCode, item)}
+                          />
+                        ))}
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {/* Assignment Statistics Cards */}
       <Grid container spacing={3} sx={{ mb: 3 }}>

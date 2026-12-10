@@ -14,6 +14,10 @@ import {
   DCPET_PROGRAM,
   DCPET_SECOND_SEMESTER_SUBJECTS,
 } from '../config/requiredSubjects';
+import {
+  CURRICULUM_BY_PROGRAM,
+  parseSectionProgramAndYear,
+} from '../config/curriculumRegistry';
 
 export class AssignmentController {
   private assignmentRepo = AppDataSource.getRepository(Assignment);
@@ -1100,6 +1104,202 @@ export class AssignmentController {
     } catch (error) {
       console.error('Generate proposed assignments error:', error);
       res.status(500).json({ error: 'Failed to generate proposed assignments' });
+    }
+  };
+
+  /**
+   * Compare each active section against its program/year curriculum for the requested term
+   * and return missing or partially scheduled subjects.
+   */
+  getMissingCurriculumSubjects = async (req: Request, res: Response) => {
+    try {
+      const currentUser = (req as AuthRequest).user;
+      const semester = req.query.semester ? String(req.query.semester).trim() : '';
+      const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : '';
+
+      if (!semester || !academicYear) {
+        return res.status(400).json({ error: 'semester and academicYear are required' });
+      }
+
+      const [termSections, termAssignments, catalogCourses] = await Promise.all([
+        this.sectionRepo.find({
+          where: { isActive: true, semester, academicYear },
+          relations: ['course'],
+        }),
+        this.assignmentRepo.find({
+          where: { semester, academicYear },
+          relations: ['course', 'sectionEntity'],
+        }),
+        findCoursesWithYearFallback(this.courseRepo, { semester, academicYear }),
+      ]);
+
+      // Build course lookup maps (prefer exact program+code, fall back to code)
+      const courseByProgramAndCode = new Map<string, Course>();
+      const courseByCode = new Map<string, Course>();
+      for (const course of catalogCourses) {
+        const codeKey = course.code.trim().toUpperCase();
+        const progKey = (course.program || '').trim().toLowerCase();
+        if (!courseByProgramAndCode.has(`${progKey}::${codeKey}`)) {
+          courseByProgramAndCode.set(`${progKey}::${codeKey}`, course);
+        }
+        if (!courseByCode.has(codeKey)) {
+          courseByCode.set(codeKey, course);
+        }
+      }
+
+      // Collect unique section codes visible to the user
+      const sectionMetaMap = new Map<string, { sectionCode: string; department?: string; program?: string }>();
+      for (const s of termSections) {
+        const code = (s.sectionCode || '').trim();
+        if (!code || s.status === 'Cancelled' || s.status === 'Completed') continue;
+        if (
+          isScopedChair(currentUser) &&
+          !canAccessDepartment(currentUser, s.course?.department) &&
+          !canAccessProgram(currentUser, s.course?.program) &&
+          !canAccessProgram(currentUser, code)
+        ) {
+          continue;
+        }
+        const key = code.toUpperCase();
+        if (!sectionMetaMap.has(key)) {
+          sectionMetaMap.set(key, {
+            sectionCode: code,
+            department: s.course?.department,
+            program: s.course?.program,
+          });
+        }
+      }
+
+      for (const a of termAssignments) {
+        const code = (a.section || a.sectionEntity?.sectionCode || '').trim();
+        if (!code || a.status === 'Completed') continue;
+        if (
+          isScopedChair(currentUser) &&
+          !canAccessDepartment(currentUser, a.course?.department) &&
+          !canAccessProgram(currentUser, a.course?.program) &&
+          !canAccessProgram(currentUser, code)
+        ) {
+          continue;
+        }
+        const key = code.toUpperCase();
+        if (!sectionMetaMap.has(key)) {
+          sectionMetaMap.set(key, {
+            sectionCode: code,
+            department: a.course?.department,
+            program: a.course?.program,
+          });
+        }
+      }
+
+      // Sum assigned hours per (sectionCodeUpper :: courseCodeUpper)
+      const assignedHoursMap = new Map<string, number>();
+      const getSlotHours = (a: Assignment) => {
+        if (a.timeSlot?.startTime && a.timeSlot?.endTime) {
+          const [sh, sm] = String(a.timeSlot.startTime).split(':').map(Number);
+          const [eh, em] = String(a.timeSlot.endTime).split(':').map(Number);
+          const mins = eh * 60 + em - (sh * 60 + sm);
+          if (mins > 0) return mins / 60;
+        }
+        return Number(a.contactHours || 0);
+      };
+
+      for (const a of termAssignments) {
+        if (a.status === 'Completed') continue;
+        const sec = (a.section || a.sectionEntity?.sectionCode || '').trim().toUpperCase();
+        const courseCode = (a.course?.code || '').trim().toUpperCase();
+        if (!sec || !courseCode) continue;
+        const key = `${sec}::${courseCode}`;
+        assignedHoursMap.set(key, (assignedHoursMap.get(key) || 0) + getSlotHours(a));
+      }
+
+      const sections: Array<{
+        sectionCode: string;
+        program: string;
+        programKey: string;
+        yearLevel: number;
+        totalExpected: number;
+        missingCount: number;
+        missingSubjects: Array<{
+          code: string;
+          name: string;
+          credits: number;
+          lectureHours: number;
+          laboratoryHours: number;
+          requiredHours: number;
+          assignedHours: number;
+          remainingHours: number;
+          status: 'Missing' | 'Partial';
+          courseId: string | null;
+        }>;
+      }> = [];
+
+      let totalSectionsChecked = 0;
+
+      for (const [sectionKey, meta] of Array.from(sectionMetaMap.entries()).sort((a, b) =>
+        a[0].localeCompare(b[0])
+      )) {
+        const { programKey, yearLevel } = parseSectionProgramAndYear(meta.sectionCode);
+        if (!programKey || !yearLevel) continue;
+
+        const curriculum = CURRICULUM_BY_PROGRAM[programKey];
+        if (!curriculum) continue;
+
+        const expectedSubjects = curriculum.courses.filter(
+          (c) => c.yearLevel === yearLevel && c.semester === semester
+        );
+        if (expectedSubjects.length === 0) continue;
+
+        totalSectionsChecked++;
+        const missingSubjects: typeof sections[number]['missingSubjects'] = [];
+
+        for (const item of expectedSubjects) {
+          const codeKey = item.code.trim().toUpperCase();
+          const assignedHours = assignedHoursMap.get(`${sectionKey}::${codeKey}`) || 0;
+          const requiredHours = item.contactHours;
+
+          if (assignedHours + 0.01 < requiredHours) {
+            const matchedCourse =
+              courseByProgramAndCode.get(`${curriculum.program.toLowerCase()}::${codeKey}`) ||
+              courseByCode.get(codeKey) ||
+              null;
+            missingSubjects.push({
+              code: item.code,
+              name: item.name,
+              credits: item.credits,
+              lectureHours: item.lectureHours,
+              laboratoryHours: item.laboratoryHours,
+              requiredHours,
+              assignedHours,
+              remainingHours: Number((requiredHours - assignedHours).toFixed(1)),
+              status: assignedHours > 0 ? 'Partial' : 'Missing',
+              courseId: matchedCourse?.id || null,
+            });
+          }
+        }
+
+        if (missingSubjects.length > 0) {
+          sections.push({
+            sectionCode: meta.sectionCode,
+            program: curriculum.program,
+            programKey,
+            yearLevel,
+            totalExpected: expectedSubjects.length,
+            missingCount: missingSubjects.length,
+            missingSubjects,
+          });
+        }
+      }
+
+      res.json({
+        semester,
+        academicYear,
+        totalSectionsChecked,
+        sectionsWithMissing: sections.length,
+        sections,
+      });
+    } catch (error) {
+      console.error('Get missing curriculum subjects error:', error);
+      res.status(500).json({ error: 'Failed to check missing curriculum subjects' });
     }
   };
 }

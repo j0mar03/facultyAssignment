@@ -121,6 +121,11 @@ export const generateProposedAssignments = async (data: { semester: string; acad
   return response.data;
 };
 
+export const getMissingCurriculumSubjects = async (params: { semester: string; academicYear: string }) => {
+  const response = await api.get('/assignments/missing-subjects', { params });
+  return response.data;
+};
+
 // Schedule API
 export const generateSchedule = async (data: any) => {
   const response = await api.post('/schedule/generate', data);

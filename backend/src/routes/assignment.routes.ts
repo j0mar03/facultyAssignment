@@ -5,6 +5,7 @@ const router = Router();
 const controller = new AssignmentController();
 
 router.get('/', controller.getAll);
+router.get('/missing-subjects', controller.getMissingCurriculumSubjects);
 router.get('/:id', controller.getById);
 router.post('/', controller.create);
 router.put('/:id', controller.update);
