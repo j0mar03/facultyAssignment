@@ -81,13 +81,15 @@ interface FacultyScheduleTabProps {
   selectedFacultyId: string;
   setSelectedFacultyId: (id: string) => void;
   facultySections: any[];
+  allFacultySections: any[];
 }
 
 const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
   faculty,
   selectedFacultyId,
   setSelectedFacultyId,
-  facultySections
+  facultySections,
+  allFacultySections
 }) => {
   // Time slots from 7:00 AM to 9:00 PM
   const timeSlots = React.useMemo(() => {
@@ -293,13 +295,14 @@ const FacultyScheduleTab: React.FC<FacultyScheduleTabProps> = ({
 
   const facultyHoursMap = React.useMemo(() => {
     const map = new Map<string, number>();
-    for (const section of facultySections) {
+    const source = allFacultySections.length > 0 ? allFacultySections : facultySections;
+    for (const section of source) {
       const fId = section.faculty?.id;
       if (!fId) continue;
       map.set(fId, (map.get(fId) || 0) + computeSectionHours(section));
     }
     return map;
-  }, [facultySections]);
+  }, [allFacultySections, facultySections]);
 
   return (
     <Box>
@@ -693,6 +696,7 @@ const Faculty: React.FC = () => {
   const [activeTab, setActiveTab] = useState(0);
   const [selectedFacultyId, setSelectedFacultyId] = useState<string>('all');
   const [facultySections, setFacultySections] = useState<any[]>([]);
+  const [allFacultySections, setAllFacultySections] = useState<any[]>([]);
   const [selectedSemester, setSelectedSemester] = useState<string>(term.semester);
   const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(term.academicYear);
 
@@ -756,38 +760,50 @@ const Faculty: React.FC = () => {
 
   const loadFacultySections = async () => {
     try {
-      const assignments = await getAssignments({
-        semester: selectedSemester,
-        academicYear: selectedAcademicYear,
-        ...(selectedFacultyId ? { facultyId: selectedFacultyId, includeCrossDepartment: true } : {}),
-      });
+      const mapAssignmentsToSchedules = (rows: any[]) =>
+        (rows || [])
+          .filter(
+            (a: any) =>
+              (a.status === 'Approved' || a.status === 'Active') &&
+              a.faculty &&
+              a.timeSlot
+          )
+          .map((a: any) => {
+            const startHour = parseInt(String(a.timeSlot?.startTime || '0').split(':')[0], 10);
+            return {
+              id: a.id,
+              sectionCode: a.section || a.sectionEntity?.sectionCode || '',
+              course: a.course,
+              faculty: a.faculty,
+              assignmentType: a.type,
+              isSubstitution: Boolean(a.isSubstitution),
+              room: a.room || a.sectionEntity?.room || 'TBA',
+              timeSlots: a.timeSlot ? [a.timeSlot] : [],
+              isNightSection: startHour >= 18,
+              lectureHours: a.lectureHours ?? a.course?.lectureHours ?? 0,
+              laboratoryHours: a.laboratoryHours ?? a.course?.laboratoryHours ?? 0,
+              enrolledStudents: a.sectionEntity?.enrolledStudents ?? 0,
+            };
+          });
 
-      const approvedSchedules = (assignments || [])
-        .filter(
-          (a: any) =>
-            (a.status === 'Approved' || a.status === 'Active') &&
-            a.faculty &&
-            a.timeSlot
-        )
-        .map((a: any) => {
-          const startHour = parseInt(String(a.timeSlot?.startTime || '0').split(':')[0], 10);
-          return {
-            id: a.id,
-            sectionCode: a.section || a.sectionEntity?.sectionCode || '',
-            course: a.course,
-            faculty: a.faculty,
-            assignmentType: a.type,
-            isSubstitution: Boolean(a.isSubstitution),
-            room: a.room || a.sectionEntity?.room || 'TBA',
-            timeSlots: a.timeSlot ? [a.timeSlot] : [],
-            isNightSection: startHour >= 18,
-            lectureHours: a.lectureHours ?? a.course?.lectureHours ?? 0,
-            laboratoryHours: a.laboratoryHours ?? a.course?.laboratoryHours ?? 0,
-            enrolledStudents: a.sectionEntity?.enrolledStudents ?? 0,
-          };
-        });
+      const isSingleFaculty = selectedFacultyId && selectedFacultyId !== 'all';
+      const [assignments, allTermAssignments] = await Promise.all([
+        getAssignments({
+          semester: selectedSemester,
+          academicYear: selectedAcademicYear,
+          ...(isSingleFaculty ? { facultyId: selectedFacultyId, includeCrossDepartment: true } : {}),
+        }),
+        getAssignments({
+          semester: selectedSemester,
+          academicYear: selectedAcademicYear,
+          includeAllRooms: true,
+        }).catch(() => null),
+      ]);
 
-      setFacultySections(approvedSchedules);
+      setFacultySections(mapAssignmentsToSchedules(assignments));
+      if (allTermAssignments) {
+        setAllFacultySections(mapAssignmentsToSchedules(allTermAssignments));
+      }
     } catch (error) {
       console.error('Error loading faculty sections:', error);
       setFacultySections([]);
@@ -1178,6 +1194,7 @@ const Faculty: React.FC = () => {
             selectedFacultyId={selectedFacultyId}
             setSelectedFacultyId={setSelectedFacultyId}
             facultySections={facultySections}
+            allFacultySections={allFacultySections}
           />
         </>
       )}

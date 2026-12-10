@@ -108,6 +108,7 @@ const Rooms: React.FC = () => {
       const sections = await sectionService.getAllSections({
         semester: selectedSemester,
         academicYear: selectedAcademicYear,
+        includeAllRooms: true,
       });
 
       setAllSections(sections);

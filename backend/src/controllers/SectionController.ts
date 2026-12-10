@@ -28,7 +28,8 @@ export class SectionController {
         status, 
         unassigned,
         hasConflicts,
-        sectionCode
+        sectionCode,
+        includeAllRooms
       } = req.query;
 
       let query = this.sectionRepo.createQueryBuilder('section')
@@ -74,13 +75,14 @@ export class SectionController {
         sectionsWithConflicts = await this.detectConflicts(sections);
       }
 
-      const visibleSections = isScopedChair(currentUser)
-        ? sectionsWithConflicts.filter(section =>
-            canAccessDepartment(currentUser, section.course?.department) ||
-            canAccessProgram(currentUser, section.course?.program) ||
-            canAccessProgram(currentUser, section.sectionCode)
-          )
-        : sectionsWithConflicts;
+      const visibleSections =
+        isScopedChair(currentUser) && includeAllRooms !== 'true'
+          ? sectionsWithConflicts.filter(section =>
+              canAccessDepartment(currentUser, section.course?.department) ||
+              canAccessProgram(currentUser, section.course?.program) ||
+              canAccessProgram(currentUser, section.sectionCode)
+            )
+          : sectionsWithConflicts;
 
       const syncedSections = visibleSections
         .filter(

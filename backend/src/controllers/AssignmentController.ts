@@ -237,7 +237,7 @@ export class AssignmentController {
 
   getAll = async (req: Request, res: Response) => {
     try {
-      const { semester, academicYear, facultyId, includeCrossDepartment } = req.query;
+      const { semester, academicYear, facultyId, includeCrossDepartment, includeAllRooms } = req.query;
       const currentUser = (req as AuthRequest).user;
       const where: any = {};
       
@@ -253,8 +253,8 @@ export class AssignmentController {
         }
       });
 
-      // When querying a specific faculty member's cross-department load summary, return all their assignments
-      if (facultyId && includeCrossDepartment === 'true') {
+      // When querying a specific faculty member's cross-department load summary or all room bookings, return all matching assignments
+      if ((facultyId && includeCrossDepartment === 'true') || includeAllRooms === 'true') {
         return res.json(assignments);
       }
 

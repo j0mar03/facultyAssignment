@@ -23,8 +23,18 @@ export class FacultyController {
         order: { lastName: 'ASC', firstName: 'ASC' },
       });
 
-      if (includeAll || !isScopedChair(currentUser)) {
+      if (!isScopedChair(currentUser)) {
         return res.json(includeAll ? faculty.filter(member => member.isActive) : faculty);
+      }
+
+      if (includeAll) {
+        const assignableFaculty = faculty.filter(
+          member =>
+            member.isActive &&
+            (canAccessFaculty(currentUser, member) ||
+              (Array.isArray(member.secondaryDepartments) && member.secondaryDepartments.length > 0))
+        );
+        return res.json(assignableFaculty);
       }
 
       // Include faculty whose primary/secondary department matches OR who already teach a course in this Chair's scope

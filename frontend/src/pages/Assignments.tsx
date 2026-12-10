@@ -180,6 +180,8 @@ const Assignments: React.FC = () => {
     setFilters({ semester: term.semester, academicYear: term.academicYear });
   }, [term.semester, term.academicYear]);
   const [yearLevelFilter, setYearLevelFilter] = useState<string>('All');
+  const [roomAssignments, setRoomAssignments] = useState<Assignment[]>([]);
+  const [roomSections, setRoomSections] = useState<any[]>([]);
   const [programFilter, setProgramFilter] = useState<string>('All');
   const [courseFilter, setCourseFilter] = useState<string>('All');
   const [sectionFilter, setSectionFilter] = useState<string>('All');
@@ -394,7 +396,7 @@ const Assignments: React.FC = () => {
         continue;
       }
 
-      const assignmentConflict = assignments.find(
+      const assignmentConflict = roomAssignments.find(
         (a) =>
           a.id !== excludeAssignmentId &&
           a.status !== 'Completed' &&
@@ -409,7 +411,7 @@ const Assignments: React.FC = () => {
         return `${assignmentConflict.course?.code || 'Class'}${sec ? ` (${sec})` : ''} • ${dayNames[slot.dayOfWeek]} ${formatTime(assignmentConflict.timeSlot.startTime)}–${formatTime(assignmentConflict.timeSlot.endTime)}`;
       }
 
-      const termAssignments = assignments.filter(
+      const termAssignments = roomAssignments.filter(
         (a) => a.status !== 'Completed' && a.semester === semester && a.academicYear === academicYear
       );
       const assignedSectionIds = new Set(termAssignments.map((a) => a.sectionId).filter(Boolean));
@@ -417,7 +419,7 @@ const Assignments: React.FC = () => {
         termAssignments.map((a) => `${a.courseId}::${getAssignmentSectionCode(a).trim().toUpperCase()}`)
       );
 
-      const sectionConflict = sections.find(
+      const sectionConflict = roomSections.find(
         (s) =>
           s.id !== excludeSectionId &&
           !assignedSectionIds.has(s.id) &&
@@ -428,7 +430,7 @@ const Assignments: React.FC = () => {
           s.academicYear === academicYear &&
           (s.room || '').trim().toLowerCase() === normalizedRoom &&
           Array.isArray(s.timeSlots) &&
-          s.timeSlots.some((secSlot) => overlaps(secSlot, slot))
+          s.timeSlots.some((secSlot: any) => overlaps(secSlot, slot))
       );
       if (sectionConflict) {
         return `${sectionConflict.course?.code || 'Section'} (${sectionConflict.sectionCode}) • ${dayNames[slot.dayOfWeek]}`;
@@ -661,21 +663,25 @@ const Assignments: React.FC = () => {
     try {
       setLoading(true);
       const previousAcademicYear = getPreviousAcademicYear(filters.academicYear);
-      const [assignmentsData, facultyData, coursesData, previousAssignmentsData, sectionsData, roomsData] = await Promise.all([
+      const [assignmentsData, allRoomAssignmentsData, facultyData, coursesData, previousAssignmentsData, sectionsData, allRoomSectionsData, roomsData] = await Promise.all([
         getAssignments(filters),
+        getAssignments({ ...filters, includeAllRooms: true }).catch(() => null),
         getFaculty({ includeAll: true }),
         getCourses({ academicYear: filters.academicYear }),
         previousAcademicYear
           ? getAssignments({ semester: filters.semester, academicYear: previousAcademicYear }).catch(() => [])
           : Promise.resolve([]),
         sectionService.getAllSections().catch(() => []),
+        sectionService.getAllSections({ includeAllRooms: true }).catch(() => null),
         getRooms().catch(() => []),
       ]);
       setAssignments(assignmentsData);
+      setRoomAssignments(allRoomAssignmentsData || assignmentsData);
       setFaculty(facultyData);
       setCourses(coursesData);
       setReferenceAssignments(previousAssignmentsData);
       setSections(sectionsData);
+      setRoomSections(allRoomSectionsData || sectionsData);
       setRooms(roomsData);
       setError('');
     } catch (err: any) {

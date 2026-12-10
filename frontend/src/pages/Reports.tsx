@@ -1017,6 +1017,8 @@ const Reports: React.FC = () => {
     const singleClassCount = violations.filter((v) => v.type === 'Single Class in a Day').length;
     const excessiveBreakCount = violations.filter((v) => v.type === 'Break Exceeds 3 Hours').length;
     const overloadedCount = violations.filter((v) => v.type === 'Overloaded Faculty').length;
+    const roomConflictCount = violations.filter((v) => v.type === 'Room Conflict').length;
+    const scheduleConflictCount = violations.filter((v) => v.type === 'Schedule Conflict').length;
 
     return (
       <Box>
@@ -1026,7 +1028,7 @@ const Reports: React.FC = () => {
               Compliance & Schedule Rule Checker
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Checks approved/active assignments for single-class days per section, section breaks over 3 hours, and faculty load limits.
+              Checks approved/active assignments for room conflicts, schedule conflicts, single-class days per section, section breaks over 3 hours, and faculty load limits.
             </Typography>
           </Box>
           <Box display="flex" gap={1.5} flexWrap="wrap">
@@ -1080,6 +1082,12 @@ const Reports: React.FC = () => {
                 <MenuItem value="Overloaded Faculty">
                   Overloaded Faculty ({overloadedCount})
                 </MenuItem>
+                <MenuItem value="Room Conflict">
+                  Room Conflict ({roomConflictCount})
+                </MenuItem>
+                <MenuItem value="Schedule Conflict">
+                  Schedule Conflict ({scheduleConflictCount})
+                </MenuItem>
               </Select>
             </FormControl>
           </Box>
@@ -1089,14 +1097,14 @@ const Reports: React.FC = () => {
           <>
             {/* Compliance Summary */}
             <Grid container spacing={2.5} sx={{ mb: 3 }}>
-              <Grid item xs={12} sm={6} md={3}>
+              <Grid item xs={12} sm={6} md={2}>
                 <Card>
                   <CardContent>
                     <Box display="flex" alignItems="center">
                       {violations.length === 0 ? (
-                        <CheckIcon color="success" sx={{ mr: 2 }} />
+                        <CheckIcon color="success" sx={{ mr: 1.5 }} />
                       ) : (
-                        <ErrorIcon color="error" sx={{ mr: 2 }} />
+                        <ErrorIcon color="error" sx={{ mr: 1.5 }} />
                       )}
                       <Box>
                         <Typography variant="h6">{violations.length}</Typography>
@@ -1109,11 +1117,43 @@ const Reports: React.FC = () => {
                 </Card>
               </Grid>
 
-              <Grid item xs={12} sm={6} md={3}>
+              <Grid item xs={12} sm={6} md={2}>
                 <Card>
                   <CardContent>
                     <Box display="flex" alignItems="center">
-                      <WarningIcon color={singleClassCount > 0 ? 'warning' : 'success'} sx={{ mr: 2 }} />
+                      <ErrorIcon color={roomConflictCount > 0 ? 'error' : 'success'} sx={{ mr: 1.5 }} />
+                      <Box>
+                        <Typography variant="h6">{roomConflictCount}</Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Room Conflicts
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+
+              <Grid item xs={12} sm={6} md={2}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      <ErrorIcon color={scheduleConflictCount > 0 ? 'error' : 'success'} sx={{ mr: 1.5 }} />
+                      <Box>
+                        <Typography variant="h6">{scheduleConflictCount}</Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          Schedule Conflicts
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+              </Grid>
+
+              <Grid item xs={12} sm={6} md={2}>
+                <Card>
+                  <CardContent>
+                    <Box display="flex" alignItems="center">
+                      <WarningIcon color={singleClassCount > 0 ? 'warning' : 'success'} sx={{ mr: 1.5 }} />
                       <Box>
                         <Typography variant="h6">{singleClassCount}</Typography>
                         <Typography variant="body2" color="textSecondary">
@@ -1125,11 +1165,11 @@ const Reports: React.FC = () => {
                 </Card>
               </Grid>
 
-              <Grid item xs={12} sm={6} md={3}>
+              <Grid item xs={12} sm={6} md={2}>
                 <Card>
                   <CardContent>
                     <Box display="flex" alignItems="center">
-                      <ScheduleIcon color={excessiveBreakCount > 0 ? 'error' : 'success'} sx={{ mr: 2 }} />
+                      <ScheduleIcon color={excessiveBreakCount > 0 ? 'error' : 'success'} sx={{ mr: 1.5 }} />
                       <Box>
                         <Typography variant="h6">{excessiveBreakCount}</Typography>
                         <Typography variant="body2" color="textSecondary">
@@ -1141,17 +1181,17 @@ const Reports: React.FC = () => {
                 </Card>
               </Grid>
 
-              <Grid item xs={12} sm={6} md={3}>
+              <Grid item xs={12} sm={6} md={2}>
                 <Card>
                   <CardContent>
                     <Box display="flex" alignItems="center">
-                      <NightIcon color="info" sx={{ mr: 2 }} />
+                      <NightIcon color="info" sx={{ mr: 1.5 }} />
                       <Box>
                         <Typography variant="h6">
                           {complianceReport.nightClassCoverage.percentage}%
                         </Typography>
                         <Typography variant="body2" color="textSecondary">
-                          Night Class Coverage
+                          Night Coverage
                         </Typography>
                       </Box>
                     </Box>

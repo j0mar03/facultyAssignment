@@ -530,11 +530,13 @@ export class ReportController {
         ],
         relations: ['course', 'faculty', 'sectionEntity'],
       });
-      const scopedTermAssignments = this.filterAssignmentsByScope(currentUser, allTermAssignments).filter(a => {
+      const termFilteredAllAssignments = allTermAssignments.filter(a => {
         if (semester && a.semester !== semester) return false;
         if (academicYear && a.academicYear !== academicYear) return false;
         return Boolean(a.timeSlot);
       });
+      const scopedTermAssignments = this.filterAssignmentsByScope(currentUser, termFilteredAllAssignments);
+      const scopedIds = new Set(scopedTermAssignments.map(a => a.id));
 
       const bySectionDay = new Map<string, { displaySection: string; dayOfWeek: number; items: Assignment[] }>();
       for (const a of scopedTermAssignments) {
@@ -588,6 +590,96 @@ export class ReportController {
               course: `${prevLabel} → ${nextLabel}`,
               day: dayName,
               reason: `${dayName}: Section ${displaySection} has a ${gapHours}-hour break between ${prevLabel} (ends ${formatTime12(prev.timeSlot.endTime)}) and ${nextLabel} (starts ${formatTime12(next.timeSlot.startTime)}). Break must not exceed 3 hours.`,
+            });
+          }
+        }
+      }
+
+      // Rules 3 & 4: Room Conflicts & Schedule Conflicts (checked across all departments when at least one side is in scope)
+      const reportedConflictKeys = new Set<string>();
+      const getAssignmentLabel = (a: Assignment) => ({
+        course: a.course?.code || 'Class',
+        section: (a.section || a.sectionEntity?.sectionCode || '').trim() || 'No Section',
+        faculty: a.faculty ? (a.faculty.fullName || `${a.faculty.firstName} ${a.faculty.lastName}`.trim()) : 'TBA',
+        room: (a.room || a.sectionEntity?.room || '').trim(),
+        time: `${formatTime12(a.timeSlot?.startTime)}–${formatTime12(a.timeSlot?.endTime)}`,
+      });
+
+      for (let i = 0; i < termFilteredAllAssignments.length; i++) {
+        const a = termFilteredAllAssignments[i];
+        const aStart = toMinutes(a.timeSlot?.startTime);
+        const aEnd = toMinutes(a.timeSlot?.endTime);
+        if (aEnd <= aStart) continue;
+
+        for (let j = i + 1; j < termFilteredAllAssignments.length; j++) {
+          const b = termFilteredAllAssignments[j];
+          if (!scopedIds.has(a.id) && !scopedIds.has(b.id)) continue;
+          if (a.semester !== b.semester || a.academicYear !== b.academicYear) continue;
+          if (a.timeSlot.dayOfWeek !== b.timeSlot.dayOfWeek) continue;
+
+          const bStart = toMinutes(b.timeSlot?.startTime);
+          const bEnd = toMinutes(b.timeSlot?.endTime);
+          if (bEnd <= bStart) continue;
+          if (!(aStart < bEnd && aEnd > bStart)) continue;
+
+          const dayName = dayNames[a.timeSlot.dayOfWeek] || `Day ${a.timeSlot.dayOfWeek}`;
+          const infoA = getAssignmentLabel(a);
+          const infoB = getAssignmentLabel(b);
+          const pairKey = [a.id, b.id].sort().join('::');
+
+          // Room Conflict
+          const roomA = infoA.room.toLowerCase();
+          const roomB = infoB.room.toLowerCase();
+          if (
+            roomA &&
+            roomB &&
+            roomA === roomB &&
+            !['tba', 'tbd', 'field'].includes(roomA) &&
+            !reportedConflictKeys.has(`room::${pairKey}`)
+          ) {
+            reportedConflictKeys.add(`room::${pairKey}`);
+            violations.push({
+              type: 'Room Conflict',
+              faculty: `${infoA.faculty} / ${infoB.faculty}`,
+              section: `${infoA.section} vs ${infoB.section}`,
+              course: `${infoA.course} vs ${infoB.course}`,
+              day: dayName,
+              reason: `Room ${infoA.room} on ${dayName}: ${infoA.course} (${infoA.section}, ${infoA.faculty}, ${infoA.time}) overlaps with ${infoB.course} (${infoB.section}, ${infoB.faculty}, ${infoB.time}).`,
+            });
+          }
+
+          // Faculty Schedule Conflict
+          if (
+            a.facultyId &&
+            b.facultyId &&
+            a.facultyId === b.facultyId &&
+            !reportedConflictKeys.has(`faculty::${pairKey}`)
+          ) {
+            reportedConflictKeys.add(`faculty::${pairKey}`);
+            violations.push({
+              type: 'Schedule Conflict',
+              faculty: infoA.faculty,
+              section: `${infoA.section} vs ${infoB.section}`,
+              course: `${infoA.course} vs ${infoB.course}`,
+              day: dayName,
+              reason: `Faculty ${infoA.faculty} on ${dayName} has overlapping schedules: ${infoA.course} (${infoA.section}, ${infoA.time}) and ${infoB.course} (${infoB.section}, ${infoB.time}).`,
+            });
+          }
+
+          // Section Schedule Conflict
+          if (
+            infoA.section !== 'No Section' &&
+            infoA.section.toUpperCase() === infoB.section.toUpperCase() &&
+            !reportedConflictKeys.has(`section::${pairKey}`)
+          ) {
+            reportedConflictKeys.add(`section::${pairKey}`);
+            violations.push({
+              type: 'Schedule Conflict',
+              faculty: `${infoA.faculty} / ${infoB.faculty}`,
+              section: infoA.section,
+              course: `${infoA.course} vs ${infoB.course}`,
+              day: dayName,
+              reason: `Section ${infoA.section} on ${dayName} has overlapping schedules: ${infoA.course} (${infoA.faculty}, ${infoA.time}) and ${infoB.course} (${infoB.faculty}, ${infoB.time}).`,
             });
           }
         }
